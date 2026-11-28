@@ -114,6 +114,7 @@
 </template>
 
 <script>
+import {isVoipRingEnabled} from "./voipRing";
 import avenginekit from "../../wfc/av/internal/engine.min";
 import CallSessionCallback from "../../wfc/av/engine/callSessionCallback";
 import CallState from "../../wfc/av/engine/callState";
@@ -148,6 +149,17 @@ export default {
         }
     },
     methods: {
+        /** 播放铃声；浏览器自动播放被拒绝时忽略 */
+        playRing(audio) {
+            if (!audio) {
+                return;
+            }
+            let p = audio.play();
+            if (p && p.catch) {
+                p.catch(() => {
+                });
+            }
+        },
         // 用来解决 iOS 上，不能自动播放问题
         autoPlay() {
             if (isElectron()) {
@@ -218,13 +230,17 @@ export default {
                     console.log('start outgoing ring')
                     this.ringAudio = new Audio(require("@/assets/audios/outgoing_call_ring.mp3"))
                     this.ringAudio.loop = true;
-                    this.ringAudio.play();
+                    this.playRing(this.ringAudio);
                 } else if (state === CallState.STATUS_INCOMING) {
-                    // 由于浏览器的限制，web 端，可能不能自动播放！！!
-                    // 另外，微信收到音视频通话邀请时，也没有声音
-                    // this.ringAudio = new Audio(require("@/assets/audios/incoming_call_ring.mp3"))
-                    // this.ringAudio.loop = true;
-                    // this.ringAudio.play();
+                    // 来电响铃（对齐 wf-enterprise-chat d6e3f7d2）。
+                    // 浏览器可能因自动播放限制拒绝，忽略即可；PC（Electron）正常出声
+                    console.log('start incoming ring')
+                    // 关了「接收语音或视频来电通知」就不响（回铃音不受影响）
+                    if (isVoipRingEnabled()) {
+                        this.ringAudio = new Audio(require("@/assets/audios/incoming_call_ring.mp3"))
+                        this.ringAudio.loop = true;
+                        this.playRing(this.ringAudio);
+                    }
                 } else {
                     if (this.ringAudio) {
                         this.ringAudio.pause();

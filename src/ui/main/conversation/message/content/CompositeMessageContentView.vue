@@ -27,6 +27,10 @@ export default {
             required: true,
         }
     },
+    // 在聊天记录页（CompositeMessagePage）里时由它提供，表示这是嵌套的聊天记录
+    inject: {
+        isInCompositePage: {default: false},
+    },
 
     computed: {
         title() {
@@ -77,6 +81,21 @@ export default {
             }
             return content;
         },
+        /** 嵌套的聊天记录不在本地库里，没法按 messageUid 加载，把消息本身带给新窗口 */
+        nestedCompositeParam() {
+            let m = this.message;
+            let data = {
+                type: m.conversation.type,
+                target: m.conversation.target,
+                line: m.conversation.line,
+                from: m.from,
+                direction: m.direction,
+                uid: stringValue(m.messageUid),
+                serverTime: stringValue(m.timestamp),
+                payload: m.messageContent.encode(),
+            };
+            return wfc.escape(wfc.utf8_to_b64(JSON.stringify(data)));
+        },
         showCompositePage() {
             if (isElectron()) {
                 let hash = window.location.hash;
@@ -85,6 +104,12 @@ export default {
                     url = window.location.href.replace(hash, '#/composite');
                 } else {
                     url += "/composite"
+                }
+                if (this.isInCompositePage) {
+                    ipcRenderer.send(IpcEventType.SHOW_COMPOSITE_MESSAGE_WINDOW, {
+                        url: url + '?msg=' + this.nestedCompositeParam(),
+                    });
+                    return;
                 }
                 ipcRenderer.send(IpcEventType.SHOW_COMPOSITE_MESSAGE_WINDOW, {
                     messageUid: stringValue(this.message.messageUid),
@@ -118,7 +143,7 @@ export default {
 <style lang="css" scoped>
 .composite-message-container {
     margin: 0 8px;
-    padding: 8px;
+    padding: 12px;
     background-color: var(--background-primary);
     position: relative;
     border-radius: var(--radius-md);

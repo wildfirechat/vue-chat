@@ -30,7 +30,7 @@
             :slideshow="false"
             @close="sharedConversationState.previewMediaIndex = null">
         </CoolLightBox>
-        <notifications v-if="sharedMiscState.isMainWindow"/>
+        <notifications v-if="showNotifications"/>
         <IpcMain v-if="sharedMiscState.isMainWindow && sharedMiscState.isElectron"/>
         <router-view id="main-content-container" class="main-content-container"></router-view>
     </div>
@@ -59,6 +59,13 @@ export default {
             sharedConversationState: store.state.conversation,
         }
     },
+    computed: {
+        // 主窗口和设置独立窗口都要能显示页内提示（toast 桥）
+        showNotifications() {
+            return this.sharedMiscState.isMainWindow
+                || (window.location.hash || '').indexOf('#/setting') === 0;
+        },
+    },
     methods: {
         syncLinuxWindowBorderState() {
             if (!isElectron() || process.platform !== 'linux') {
@@ -73,7 +80,7 @@ export default {
         visibilityChange(event, hidden) {
             store.setPageVisibility(!hidden);
             console.log('page visibilityChange', hidden);
-            if (!hidden && !isElectron()){
+            if (!hidden && !isElectron()) {
                 wfc.onForeground();
             }
         },
@@ -109,6 +116,7 @@ export default {
                 store.applyTheme();
             }
         });
+
         if (isElectron() || window.location.href.indexOf('voip') >= 0) {
             root.style.setProperty('--main-margin-left', '0px');
             root.style.setProperty('--main-margin-right', '0px');
@@ -122,6 +130,7 @@ export default {
             root.style.setProperty('--main-border-radius', '0px')
             root.style.setProperty('--home-menu-padding-top', '0px')
         }
+
         if (isElectron() && process.platform === 'linux') {
             root.style.setProperty('--linux-window-border-width', '1px')
             root.style.setProperty('--linux-window-border-color', 'var(--border-strong)')
@@ -130,7 +139,8 @@ export default {
         window.addEventListener('focus', this.onfocus);
         window.addEventListener('resize', this.syncLinuxWindowBorderState);
         window.addEventListener('beforeunload', this.onBeforeUnload);
-        if (isElectron()){
+
+        if (isElectron()) {
             currentWindow.minimizable = this.sharedMiscState.enableMinimize;
         }
     },
@@ -146,11 +156,13 @@ export default {
             el && app.removeChild(el)
             // app.style.backgroundColor = 'red'
         }
+
         this.$eventBus.$on('uploadFile', file => {
             if (!file) {
                 return;
             }
             if (file.size > 100 * 1024 * 1024 && !wfc.isSupportBigFilesUpload()) {
+
                 this.$notify({
                     title: '大文件提示',
                     text: ' 不支持大文件上传',
@@ -176,6 +188,7 @@ export default {
         }
 
         this.syncLinuxWindowBorderState();
+
         this._toastListener = (e) => {
             this.$notify(e.detail);
         };
@@ -189,10 +202,12 @@ export default {
         window.removeEventListener('focus', this.onfocus)
         window.removeEventListener('resize', this.syncLinuxWindowBorderState)
         window.removeEventListener('beforeunload', this.onBeforeUnload)
+
         if(Config.ENABLE_WATER_MARK) {
             waterMark.remove()
         }
     },
+
     components: {
         IpcMain,
         CoolLightBox,

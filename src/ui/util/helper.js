@@ -32,33 +32,58 @@ const helper = {
     },
 
     getFiletypeIcon: (extension) => {
-        var filename = 'unknow';
+        // 图标取自 wf-enterprise-chat（chat/assets/images/file_type），分类对齐其 Utilities.fileType
+        var filename = 'unknown';
 
         extension = (extension || '').toLowerCase().replace(/^\./, '');
 
         switch (true) {
-            case ['mp3', 'flac', 'aac', 'm4a', 'wma'].includes(extension):
-                filename = 'audio';
-                break;
-
-            case ['mp4', 'mkv', 'avi', 'flv'].includes(extension):
-                filename = 'audio';
-                break;
-
-            case ['zip', 'rar', 'tar', 'tar.gz'].includes(extension):
-                filename = 'archive';
-                break;
-
-            case ['doc', 'docx'].includes(extension):
+            case ['doc', 'docx', 'pages'].includes(extension):
                 filename = 'word';
                 break;
 
-            case ['xls', 'xlsx'].includes(extension):
-                filename = 'excel';
+            case ['xls', 'xlsx', 'numbers', 'csv'].includes(extension):
+                filename = 'xls';
                 break;
 
-            case ['ai', 'apk', 'exe', 'ipa', 'pdf', 'ppt', 'psd'].includes(extension):
-                filename = extension;
+            case ['ppt', 'pptx', 'keynote'].includes(extension):
+                filename = 'ppt';
+                break;
+
+            case ['pdf'].includes(extension):
+                filename = 'pdf';
+                break;
+
+            case ['html', 'htm'].includes(extension):
+                filename = 'html';
+                break;
+
+            case ['txt', 'md', 'log'].includes(extension):
+                filename = 'text';
+                break;
+
+            case ['jpg', 'jpeg', 'png', 'gif', 'bmp', 'webp'].includes(extension):
+                filename = 'image';
+                break;
+
+            case ['mp3', 'flac', 'aac', 'm4a', 'wma', 'wav', 'amr', 'aif'].includes(extension):
+                filename = 'audio';
+                break;
+
+            case ['mp4', 'mkv', 'avi', 'flv', 'mov', 'wmv', 'mpeg', 'rmvb', 'f4v', 'webm'].includes(extension):
+                filename = 'video';
+                break;
+
+            case ['exe', 'msi'].includes(extension):
+                filename = 'exe';
+                break;
+
+            case ['xml'].includes(extension):
+                filename = 'xml';
+                break;
+
+            case ['zip', 'rar', '7z', 'tar', 'gz', 'gzip', 'xz'].includes(extension):
+                filename = 'zip';
                 break;
             default:
                 break;
@@ -97,8 +122,71 @@ const helper = {
             .replace(/<iframe/gi, "&lt;iframe");
     },
 
+    /**
+     * 识别正文里的网址、邮箱、国内手机号（对齐 wf-enterprise-chat 119c7534 的 RichTextMessageWidget）。
+     * 传入的是已转义的 HTML（escapeHtml 之后），必须单次扫描：分多次 replace 会把刚生成的 <a> 再包一层。
+     * - 网址：http(s):// 或 www. 开头，只收 URL 允许的 ASCII 字符。中文、全角标点、空白都算网址结束
+     *   （中文消息里网址后面常常直接跟文字）；末尾的句读和没有配对的右括号不算网址。
+     * - 手机号：11 位，可带 +86，可按 3-4-4 用空格或横线分隔；前后紧挨着数字或字母的不算（订单号、ID 里的一段）。
+     */
     linkify: (text) => {
-        return text.replace(/(https?:\/\/[^\s<>"']+)/g, '<a href="$1">$1</a>');
+        const pattern = /((?:https?:\/\/|www\.)[a-z0-9][-a-z0-9._~:/?#[\]@!$&'()*+,;=%]*)|((?<![a-z0-9._%+-])[a-z0-9._%+-]+@[a-z0-9-]+(?:\.[a-z0-9-]+)*\.[a-z]{2,})|((?<![0-9a-z+])(?:\+86[- ]?)?1[3-9][0-9](?:[- ]?[0-9]{4}){2}(?![0-9a-z]))/gi;
+        // 转义后的 < > " ' 和连续空格（&amp; 是网址里本来的 &，保留）
+        const entity = /&(?:lt|gt|quot|#39|nbsp);/i;
+        const trimUrlTail = (url) => {
+            const cut = url.search(entity);
+            if (cut >= 0) {
+                url = url.substring(0, cut);
+            }
+            const balanced = (end, open, close) => {
+                let depth = 0;
+                for (let i = 0; i < end; i++) {
+                    if (url[i] === open) depth++;
+                    if (url[i] === close) depth--;
+                }
+                return depth >= 0;
+            };
+            let end = url.length;
+            while (end > 0) {
+                const c = url[end - 1];
+                if (".,;:!?'\"".indexOf(c) >= 0) {
+                    end--;
+                } else if (c === ')' && !balanced(end, '(', ')')) {
+                    end--;
+                } else if (c === ']' && !balanced(end, '[', ']')) {
+                    end--;
+                } else {
+                    break;
+                }
+            }
+            return url.substring(0, end);
+        };
+        let result = '';
+        let lastIndex = 0;
+        let m;
+        while ((m = pattern.exec(text)) !== null) {
+            let link;
+            let href;
+            if (m[1]) {
+                link = trimUrlTail(m[1]);
+                href = /^www\./i.test(link) ? 'https://' + link : link;
+            } else if (m[2]) {
+                link = m[2];
+                href = 'mailto:' + link;
+            } else {
+                link = m[3];
+                href = 'tel:' + link.replace(/[- ]/g, '');
+            }
+            if (!link || /^www\.$/i.test(link)) {
+                pattern.lastIndex = m.index + 1;
+                continue;
+            }
+            result += text.slice(lastIndex, m.index) + `<a href="${href}">${link}</a>`;
+            lastIndex = m.index + link.length;
+            pattern.lastIndex = lastIndex;
+        }
+        result += text.slice(lastIndex);
+        return result;
     },
 
     isImage: (ext) => {

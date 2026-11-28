@@ -80,12 +80,15 @@
         "mark_as_unread": "Mark as unread",
         "mark_as_read": "Mark as read",
         "action_tip_emoji": "Send Emoji",
+        "emoji_tab": "Emoji",
+        "sticker_send_failed": "Failed to send sticker",
         "action_tip_file": "Send File",
         "action_tip_screenshot": "Screenshot",
         "action_tip_screenshot_hide": "Hide current window when screenshot",
         "action_tip_history": "Chat History",
         "action_tip_ptt": "Push to Talk",
         "action_tip_voice": "Send Voice",
+        "action_tip_asr_input": "Voice Input",
         "action_tip_collection": "Group Solitaire",
         "action_tip_audio_call": "Voice Call",
         "action_tip_video_call": "Video Call",
@@ -128,6 +131,19 @@
         "search_message_history": "Search chat history...",
         "result_empty": "No search result"
     },
+    "message_history": {
+        "title_single": "Chat history with \"{0}\"",
+        "title_group": "Chat history of \"{0}\"",
+        "file": "Files",
+        "media": "Photos & Videos",
+        "link": "Links",
+        "date": "Date",
+        "member": "Members",
+        "view_context": "View in context",
+        "back": "Back",
+        "empty": "No messages",
+        "this_month": "This month"
+    },
     "file_record": {
         "no_more": "No more files",
         "all_file_load": "All files have been loaded :("
@@ -158,10 +174,10 @@
         "message": "Chats",
         "contact": "Contacts",
         "fav": "Favorites",
-        "files": "Files",
         "workspace": "Work",
         "conference": "Meeting",
         "ai": "AI",
+        "more": "More",
         "setting": "Settings"
     },
     "common": {
@@ -221,6 +237,21 @@
         "gen_qr_code": "Generating QR code",
         "send_to_friend": "Send to Friend...",
         "share_to_friend": "Share to Friend..."
+    },
+    "mmpreview": {
+        "prev": "Previous",
+        "next": "Next",
+        "zoom_in": "Zoom In",
+        "zoom_out": "Zoom Out",
+        "actual_size": "Actual Size",
+        "fit_window": "Fit to Window",
+        "rotate": "Rotate",
+        "pin": "Pin on Top",
+        "unpin": "Unpin",
+        "maximize": "Maximize",
+        "restore": "Restore",
+        "close": "Close",
+        "load_failed": "Failed to load"
     },
     "poll": {
         "poll": "Poll",
@@ -295,7 +326,23 @@
         "forward_public_poll_tip": "Public polls can be forwarded to other groups or friends. Forward now?",
         "forward_not_implemented": "Forward feature is not yet implemented",
         "result_stats": "{totalVotes} votes · {voterCount} people participated",
-        "poll_updated": "Poll updated"
+        "poll_updated": "Poll updated",
+        "create_poll_subtitle": "Start a new group poll",
+        "my_polls_subtitle": "Polls you created",
+        "no_polls": "No polls yet",
+        "publish": "Publish",
+        "max_select": "Max choices",
+        "option_count": "{count} options",
+        "max_options_limit": "You can add at most {count} options",
+        "poll_create_success": "Poll created",
+        "vote_count": "{count} votes",
+        "selected_count": "{count}/{max} selected",
+        "minutes_left": "{minutes} min left",
+        "view_result": "View results",
+        "join_action": "Vote",
+        "forward": "Forward",
+        "forward_coming_soon": "Forwarding polls is coming soon",
+        "service_not_configured": "Poll service is not configured"
     },
     "collection": {
         "collection": "Collection",
@@ -342,6 +389,15 @@
         "collection_creating": "Creating...",
         "collection_create_success": "Created successfully",
         "collection_create_failed": "Failed to create",
-        "collection_not_in_group": "You are not in this group"
+        "collection_not_in_group": "You are not in this group",
+        "collection_template_example": "Name - Phone",
+        "collection_template_label": "Template: ",
+        "collection_end_time": "Deadline",
+        "collection_no_end_time": "No deadline",
+        "collection_creator_suffix": "Started by {name}",
+        "people_count": "{count} joined",
+        "more_participants": "{count} more joined",
+        "collection_update_success": "Updated",
+        "collection_update_failed": "Update failed"
     }
 }

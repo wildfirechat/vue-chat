@@ -155,12 +155,10 @@ export default {
     justify-content: flex-end;
 }
 
-/* 居中模式：屏幕中央弹窗 */
 .sub-window-mask.centered {
     justify-content: center;
     align-items: center;
 }
-
 .sub-window-panel {
     width: min(480px, 100vw);
     height: 100%;

@@ -54,10 +54,10 @@
                 <img class="logo" :src="require(`@/assets/images/icon.png`)" alt="">
                 <p class="title">密码登录</p>
                 <div class="item">
-                    <input v-model.trim="mobile" class="text-input" type="number" placeholder="请输入手机号">
+                    <input v-model.trim="mobile" class="text-input" type="number" placeholder="请输入手机号" @keydown.enter="focusPassword">
                 </div>
                 <div class="item">
-                    <input v-model.trim="password" class="text-input" @keydown.enter="loginWithPassword" type="password" placeholder="请输入密码">
+                    <input v-model.trim="password" ref="passwordInput" class="text-input" @keydown.enter="loginWithPassword" type="password" placeholder="请输入密码">
                 </div>
                 <div v-if="loginStatus === 0" class="flex-row" style="justify-content: space-between; width: 100%;">
                     <p class="tip" @click="switchLoginType(2)">使用验证码登录</p>
@@ -187,6 +187,12 @@ export default {
                 type: 'info'
             });
             this.switchLoginType(2);
+        },
+        /** 账号/手机号输入框回车跳到密码框（对齐 wf-enterprise-chat 0ed24ef4） */
+        focusPassword() {
+            if (this.$refs.passwordInput) {
+                this.$refs.passwordInput.focus();
+            }
         },
         switchLoginType(type) {
             this.loginType = type;
@@ -486,9 +492,6 @@ export default {
             }
 
             if (status === ConnectionStatus.ConnectionStatusConnected) {
-                if (isElectron()) {
-                    ipcRenderer.send(IpcEventType.LOGIN, {closeWindowToExit: getItem(wfc.getUserId() + '-' + 'closeWindowToExit') === '1'})
-                }
                 this.$router.replace({path: "/home"});
                 if (isElectron() || (Config.CLIENT_ID_STRATEGY === 1 || Config.CLIENT_ID_STRATEGY === 2)) {
                     isElectron() && ipcRenderer.send(IpcEventType.LOGIN, {userId: wfc.getUserId(), closeWindowToExit: getItem(wfc.getUserId() + '-' + 'closeWindowToExit') === '1'})
@@ -497,6 +500,10 @@ export default {
                     }
                 }
                 organizationServerApi.login()
+                    .then(() => {
+                        // 组织结构服务登录成功后，按根公司取组织架构机器人（启动时只取一次）
+                        store.loadOrganizationRobots();
+                    })
                     .catch(r => {
                         console.error('organizationServer login failed', r)
                     });

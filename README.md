@@ -104,10 +104,8 @@ $ npm run build
     2. [音视频常见问题](https://docs.wildfirechat.cn/faq/webrtc.html?h=webrtc)
 
 2. 纯内网环境，不能显示表情
-    1. 将```src/assets/twemoji```目录上传到一个内网能访问的服务器，比如部署```app server```的服务器
-    2. 确保通过```http(s)://base_twemoji_url/72x72/1f1e6.png```能访问到对应表情，此处```1f1e6.png```蓝底白字大写字母A
-    3. 修改```config.js```里面的`emojiBaseUrl`，将```https://static.wildfirechat.net/twemoji/assets/``` 替换成新部署的```http(s)://base_twemoji_url/```，需要注意，最后一个```/```不能省略
-    4. 动态表情类似处理，上传资源，并修改`config#stickerBaseUrl`，内置动态表情资源在`src/assets/sticker.zip`
+    1. 静态 emoji 表情图片已内置在 ```public/twemoji/assets/``` 目录中，默认通过 ```./twemoji/assets/``` 从本站直接加载，纯内网开箱即用。如需改为从独立服务器加载，可将 ```public/twemoji/assets/``` 上传至目标服务器并修改 ```src/config.js``` 中的 `emojiBaseUrl()`（末尾的 ```/``` 不能省略）。
+    2. 动态表情（B数等）资源在 ```src/assets/sticker.zip```，纯内网使用时请解压上传至内网服务器，并修改 ```src/config.js``` 中的 `stickerBaseUrl()`。
 
 3. 想自己部署表情图片
 

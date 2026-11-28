@@ -1,7 +1,15 @@
 <template>
     <div class="text-message-container"
          v-bind:class="{out:message.direction === 0}">
-        <p class="text" v-html="this.$xss(this.textContent)" @click="handleLinkClick" @mouseup="mouseUp" @contextmenu="preventContextMenuTextSelection"></p>
+        <p class="text" v-html="this.$xss(this.textContent)" @click="handleLinkClick" @dblclick.stop="viewLargeText" @mouseup="mouseUp" @contextmenu="preventContextMenuTextSelection"></p>
+        <!-- 双击文本消息进入大字号查看页（对齐 wf-enterprise-chat ef62e540）。
+             挂到 body 上，免得消息列表里带 transform 的祖先把 fixed 定位限制在列表内 -->
+        <Teleport to="body">
+            <div v-if="showLargeText" class="large-text-overlay" @click="closeLargeText">
+                <div class="large-text-content" v-html="this.$xss(this.textContent)" @click.stop="handleLinkClick"></div>
+                <p class="large-text-hint">点击空白处或按 Esc 关闭</p>
+            </div>
+        </Teleport>
     </div>
 </template>
 
@@ -24,12 +32,38 @@ export default {
     data() {
         return {
             textSelected: false,
+            showLargeText: false,
         }
     },
     mounted() {
     },
+    beforeUnmount() {
+        window.removeEventListener('keydown', this.onLargeTextKeydown);
+    },
 
     methods: {
+        /**
+         * 双击进大字号查看页。正文可选中，双击这一下浏览器同时会选中一个词，
+         * 这里先把选区清掉再打开（对齐 wf-enterprise-chat ef62e540 的 clearTextSelection）。
+         */
+        viewLargeText() {
+            let selection = window.getSelection && window.getSelection();
+            if (selection) {
+                selection.removeAllRanges();
+            }
+            this.textSelected = false;
+            this.showLargeText = true;
+            window.addEventListener('keydown', this.onLargeTextKeydown);
+        },
+        closeLargeText() {
+            this.showLargeText = false;
+            window.removeEventListener('keydown', this.onLargeTextKeydown);
+        },
+        onLargeTextKeydown(e) {
+            if (e.key === 'Escape') {
+                this.closeLargeText();
+            }
+        },
         mouseUp(event) {
             let selection = window.getSelection().toString();
             this.textSelected = !!selection;
@@ -118,7 +152,7 @@ export default {
 <style lang="css" scoped>
 .text-message-container {
     margin: 0 8px;
-    padding: 8px;
+    padding: 8px 12px;
     background-color: var(--background-primary);
     position: relative;
     border-radius: var(--radius-md);
@@ -169,6 +203,52 @@ export default {
 
 .text-message-container .text >>> .emoji {
     vertical-align: middle;
+}
+
+/* 双击文本消息的大字号查看页（对齐 wf-enterprise-chat ef62e540） */
+.large-text-overlay {
+    position: fixed;
+    left: 0;
+    top: 0;
+    right: 0;
+    bottom: 0;
+    z-index: 3000;
+    background-color: rgba(0, 0, 0, 0.55);
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    padding: 40px;
+    cursor: zoom-out;
+}
+
+.large-text-content {
+    max-width: 760px;
+    max-height: 80vh;
+    overflow-y: auto;
+    padding: 28px 32px;
+    background-color: var(--background-primary);
+    color: var(--text-primary);
+    border-radius: var(--radius-md);
+    font-size: 20px;
+    line-height: 1.8;
+    word-break: break-word;
+    user-select: text;
+    cursor: auto;
+}
+
+.large-text-content >>> a {
+    white-space: normal;
+}
+
+.large-text-content >>> img {
+    max-width: 100% !important;
+}
+
+.large-text-hint {
+    margin-top: 14px;
+    color: rgba(255, 255, 255, 0.75);
+    font-size: var(--font-size-xs);
 }
 
 </style>

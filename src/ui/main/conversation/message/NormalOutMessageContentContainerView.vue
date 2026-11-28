@@ -19,7 +19,7 @@
                                                      v-bind:class="{highlight:highLight}"
                                                      @contextmenu.prevent.native="openMessageContextMenu($event, message)"/>
                         <QuoteMessageView v-if="quotedMessage"
-                                          style="padding: 4px 0; max-width: 80%"
+                                          style="padding: 4px 0; max-width: 400px"
                                           :message="message"
                                           :quoted-message="quotedMessage"
                                           :enable-message-preview="true"
@@ -149,8 +149,16 @@ export default {
             console.log('closeUserCard', this.$refs["userCardTippy"]);
             this.$refs["userCardTippy"]._tippy.hide();
         },
-        resend() {
-            wfc.deleteMessage(this.message.messageId);
+        async resend() {
+            // 先删除旧的失败消息，等删除事件处理完再发新的。
+            // 原来两件事并发，删除事件可能作用到刚重新发送、messageId 相同的新消息上，
+            // 表现就是「点重发后消息在界面上消失，其实已经发成功」（对齐 wf-enterprise-chat 1bae684d）
+            try {
+                await wfc.deleteMessage(this.message.messageId);
+            } catch (e) {
+                console.warn('resend delete old message failed', e);
+            }
+            await new Promise(resolve => setTimeout(resolve, 0));
             wfc.sendMessage(this.message);
         },
         openMessageContextMenu(event, message) {
@@ -313,6 +321,7 @@ export default {
 
 .message-avatar-content-container {
     display: flex;
+    /* 消息行宽度上限：随窗口流动（可用宽度的 75%），但不低于 400px；极窄窗口仍以可用宽度兜底 */
     max-width: min(calc(100% - 60px), max(400px, 75%));
     overflow: hidden;
     /*max-height: 800px;*/

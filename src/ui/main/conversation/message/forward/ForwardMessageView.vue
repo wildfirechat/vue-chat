@@ -2,8 +2,8 @@
     <section class="forward-message-container">
         <div class="forward-message">
             <div v-if="forwardType === 0">
-                <img v-if="[3, 6].indexOf(messages[0].messageContent.type) >= 0"
-                     :src="'data:video/jpeg;base64,' + messages[0].messageContent.thumbnail" alt="">
+                <img v-if="[3, 6].indexOf(messages[0].messageContent.type) >= 0 || (messages[0].messageContent.type === 4 && firstMediaThumbnailSrc)"
+                     :src="firstMediaThumbnailSrc" alt="">
                 <p v-else>
                     {{ this.forwardMessageStr }}
                 </p>
@@ -24,6 +24,7 @@
 import MessageContentType from "../../../../../wfc/messages/messageContentType";
 import ForwardType from "./ForwardType";
 import ConversationType from "../../../../../wfc/model/conversationType";
+import {imageThumbnailSrc} from "../../../../util/imageThumbUtil";
 
 export default {
     name: "ForwardMessageView",
@@ -45,6 +46,18 @@ export default {
     },
     methods: {},
     computed: {
+        firstMediaThumbnailSrc() {
+            let firstMsg = this.messages[0];
+            let content = firstMsg.messageContent;
+            if (content.type === MessageContentType.Image) {
+                return imageThumbnailSrc(firstMsg) || content.remotePath;
+            }
+            if (content.type === MessageContentType.Location) {
+                // 位置消息的缩略图是不带头部的 base64，与气泡里 LocationMessageContentView 保持一致
+                return content.thumbnail ? 'data:image/jpeg;base64,' + content.thumbnail : '';
+            }
+            return 'data:video/jpeg;base64,' + content.thumbnail;
+        },
         forwardMessageStr() {
             let str;
             let firstMsg = this.messages[0];

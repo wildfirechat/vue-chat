@@ -89,7 +89,6 @@ export default {
         getConversationEventBus() {
             return this.conversationEventBus || this.$eventBus;
         },
-
         isNotificationMessage(message) {
             return message && message.messageContent instanceof NotificationMessageContent
                 && message.messageContent.type !== MessageContentType.RecallMessage_Notification

@@ -1,11 +1,10 @@
 import { ipcRenderer, isElectron } from './platform';
-import { remote, screen } from './platform';
+import { remote } from './platform';
 import IPCEventType from './ipcEventType';
 import IpcEventType from './ipcEventType';
 import store from './store';
 import Config from './config';
-import ImageMessageContent from './wfc/messages/imageMessageContent';
-import { scaleDown } from './ui/util/imageUtil';
+import wfc from './wfc/client/wfc';
 
 /**
  * 获取基础 URL（开发环境或生产环境）
@@ -19,77 +18,6 @@ export function getAppBaseUrl() {
     } else {
         // url += '';
     }
-    return url;
-}
-
-/**
- * 构建投票页面 URL
- * @param {Object} params
- * @param {string} params.mode - 'home' | 'create' | 'list' | 'detail'
- * @param {string} [params.pollId] - 投票 ID（detail 模式需要）
- * @param {string} [params.groupId] - 群 ID
- * @param {boolean} [params.fromMessage] - 是否从消息点击进入
- * @returns {string}
- */
-export function buildPollUrl({ mode = 'home', pollId, groupId, fromMessage } = {}) {
-    const baseUrl = getAppBaseUrl();
-
-    // 根据模式决定路由
-    let route = '/poll';
-    if (mode === 'create') {
-        route = '/poll/create';
-    } else if (mode === 'list') {
-        route = '/poll/list';
-    } else if (mode === 'detail' && pollId) {
-        route = '/poll/detail';
-    }
-
-    let url = baseUrl + '#' + route;
-
-    const queryParams = [];
-    if (pollId) {
-        queryParams.push(`pollId=${pollId}`);
-    }
-    if (groupId) {
-        queryParams.push(`groupId=${groupId}`);
-    }
-    if (fromMessage) {
-        queryParams.push(`fromMessage=1`);
-    }
-    if (queryParams.length > 0) {
-        url += `?${queryParams.join('&')}`;
-    }
-
-    return url;
-}
-
-/**
- * 构建接龙页面 URL
- * @param {Object} params
- * @param {string} params.mode - 'create' | 'detail'
- * @param {string} [params.collectionId] - 接龙 ID（detail 模式需要）
- * @param {string} [params.groupId] - 群 ID
- * @returns {string}
- */
-export function buildCollectionUrl({ mode = 'create', collectionId, groupId } = {}) {
-    const baseUrl = getAppBaseUrl();
-
-    // 根据模式决定路由
-    let route = collectionId ? '/collection/detail' : '/collection/create';
-
-    let url = baseUrl + '#' + route;
-
-    const queryParams = [];
-    if (collectionId) {
-        queryParams.push(`collectionId=${collectionId}`);
-    }
-    if (groupId) {
-        queryParams.push(`groupId=${groupId}`);
-    }
-    if (queryParams.length > 0) {
-        url += `?${queryParams.join('&')}`;
-    }
-
     return url;
 }
 
@@ -110,12 +38,15 @@ export function downloadFile2(url, name, messageUid) {
         return;
     }
 
+    // 消息里的地址是消息加载时按当时的网络转换的，双网切换后可能已经不可达，下载时按当前网络重新转换
+    url = Config.urlRedirect(url);
+
     if (isElectron()) {
         ipcRenderer.send(IPCEventType.DOWNLOAD_FILE, {
             messageUid: stringValue(messageUid),
             remotePath: url,
             fileName: name,
-            windowId: remote.getCurrentWindow().getMediaSourceId(),
+            windowId: remote.getCurrentWindow().getMediaSourceId()
         });
     } else {
         let fileHref = url;
@@ -150,24 +81,31 @@ export function previewMM(message, mixMultiMediaItemIndex = 0, continuous = true
             url += '/mmpreview';
         }
 
-        url += `?messageUid=${stringValue(message.messageUid)}&mmmIndex=${mixMultiMediaItemIndex}`;
-        let size;
-        if (message.messageContent instanceof ImageMessageContent) {
-            let display = screen.getDisplayNearestPoint(screen.getCursorScreenPoint());
-            let imgMsg = message.messageContent;
-            if (imgMsg.imageWidth && imgMsg.imageHeight) {
-                let workAreaWith = display.workAreaSize.width;
-                let workAreaHeight = display.workAreaSize.height;
-                size = scaleDown(imgMsg.imageWidth, imgMsg.imageHeight, workAreaWith, workAreaHeight);
-            }
-        }
+        url += `?messageUid=${stringValue(message.messageUid)}&mmmIndex=${mixMultiMediaItemIndex}&continuous=${continuous}`;
         ipcRenderer.send(IpcEventType.SHOW_MULTIMEDIA_PREVIEW_WINDOW, {
             url: url,
             messageUid: stringValue(message.messageUid),
-            size,
         });
         console.log('show-multimedia-preview-window', url);
     } else {
         store.previewMessage(message, continuous);
     }
+
+}
+
+/**
+ * 用多媒体预览窗口预览一组不在本地消息库里的图片/视频（如聊天记录里的媒体），可左右切换；仅 PC
+ * @param {Array<{url: string, thumbUrl: string, type: number, title: string, messageUid: string}>} mediaItems type 为消息类型，3 图片、6 视频
+ * @param {number} index 先显示第几项
+ */
+export function previewMMList(mediaItems, index = 0) {
+    let hash = window.location.hash;
+    let url = window.location.origin;
+    if (hash) {
+        url = window.location.href.replace(hash, '#/mmpreview');
+    } else {
+        url += '/mmpreview';
+    }
+    url += `?favMediaIndex=${index}&favMediaData=${wfc.escape(wfc.utf8_to_b64(JSON.stringify(mediaItems)))}`;
+    ipcRenderer.send(IpcEventType.SHOW_MULTIMEDIA_PREVIEW_WINDOW, {url});
 }

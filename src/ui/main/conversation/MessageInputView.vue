@@ -13,14 +13,12 @@
                         :style="emojiPickerStyle"
                         v-v-on-click-outside="hideEmojiView"
                     >
-                        <VEmojiPicker
-                            id="emoji"
-                            ref="emojiPicker"
-                            labelSearch="Search"
-                            lang="pt-BR"
-                            :customEmojis="emojis"
-                            :customCategories="emojiCategories"
-                            @select="onSelectEmoji"
+                        <EmojiStickerPanel
+                            :emojis="emojis"
+                            :emojiCategories="emojiCategories"
+                            :showStickers="enableSticker"
+                            @selectEmoji="onSelectEmoji"
+                            @selectSticker="onSelectSticker"
                         />
                         <div class="emoji-arrow" :style="{ left: emojiPickerPos.arrowOffset + 'px' }"></div>
                     </div>
@@ -95,6 +93,23 @@
                                class="icon-ion-android-microphone record-icon"/>
                         </div>
                     </li>
+                    <li v-if="!inputOptions['disableAsrInput'] && enableAsrInput">
+                        <!-- 实时语音输入：识别结果写入输入框，发送或手动编辑时结束。mousedown 阻止默认行为，保留输入框的焦点和光标 -->
+                        <div class="i-button-wrapper i-button-small" @mousedown.prevent @click="toggleAsrInput">
+                            <!-- 图标库里没有语音转文字图标，用 SVG 画麦克风加文本行，和发送语音的麦克风区分开 -->
+                            <i id="asrInput" :class="{recording: asrInputState === 'recording', finishing: asrInputState === 'finishing'}"
+                               :title="$t('conversation.action_tip_asr_input')"
+                               class="asr-icon">
+                                <svg viewBox="0 0 24 24" fill="currentColor">
+                                    <rect x="3" y="2" width="7" height="12" rx="3.5"/>
+                                    <path d="M1.25 10.5a5.25 5.25 0 0 0 10.5 0M6.5 15.75V20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/>
+                                    <rect x="14" y="5" width="9" height="2.2" rx="1.1"/>
+                                    <rect x="14" y="10.4" width="9" height="2.2" rx="1.1"/>
+                                    <rect x="14" y="15.8" width="6" height="2.2" rx="1.1"/>
+                                </svg>
+                            </i>
+                        </div>
+                    </li>
                     <li v-if="!inputOptions['disableCollecton'] && isCollectionEnable && conversationInfo.conversation.type === 1" @click="openCollectionWindow">
                         <div class="i-button-wrapper i-button-small">
                             <i class="icon-ion-android-list" :title="$t('conversation.action_tip_collection')"/>
@@ -142,12 +157,13 @@
                     <div class="sticker-suggestion-list" ref="stickerList">
                         <div
                             v-for="(sticker, idx) in stickerSuggestions"
-                            :key="idx"
+                            :key="sticker.url"
                             class="sticker-suggestion-item"
                             :class="{ active: idx === selectedStickerIdx }"
+                            :title="sticker.keywords[0]"
                             @click="sendStickerSuggestion(sticker)"
                         >
-                            <img :src="sticker.data" :alt="sticker.aliases && sticker.aliases[0]"/>
+                            <StickerView :src="sticker.url" :width="52" :height="52"/>
                         </div>
                     </div>
                 </div>
@@ -164,13 +180,13 @@
                  title="Enter发送，Ctrl+Enter换行"
                  autofocus
                  @input="onInput"
-                 @contextmenu.prevent="$refs.menu.open($event)"
+                 @contextmenu.prevent="onInputContextMenu($event)"
                  v-on:tribute-replaced="onTributeReplaced"
                  contenteditable="true">
             </div>
             <vue-context ref="menu" :lazy="true">
                 <li>
-                    <a @click.prevent="handlePaste($event, 'menu')">
+                    <a @click.prevent="pasteFromMenu">
                         {{ $t('common.paste') }}
                     </a>
                 </li>
@@ -202,7 +218,7 @@
 import wfc from "../../../wfc/client/wfc";
 import TextMessageContent from "../../../wfc/messages/textMessageContent";
 import store from "../../../store";
-import {categoriesDefault, emojisDefault, VEmojiPicker} from "@imndx/v-emoji-picker-vue3"
+import {categoriesDefault, emojisDefault} from "@imndx/v-emoji-picker-vue3"
 import '@imndx/v-emoji-picker-vue3/lib/v-emoji-picker.esm.css'
 import Tribute from "tributejs";
 import '../../../style/tribute.css'
@@ -218,6 +234,10 @@ import QuoteMessageView from "../../main/conversation/message/QuoteMessageView";
 import {fileFromDataUri} from "../../util/imageUtil";
 import StickerMessageContent from "../../../wfc/messages/stickerMessageContent";
 import {config as emojiConfig} from "../../main/conversation/EmojiAndStickerConfig";
+import EmojiStickerPanel from "./sticker/EmojiStickerPanel.vue";
+import StickerView from "./sticker/StickerView.vue";
+import {loadedStickerPacks, loadStickerPacks, matchStickers} from "./sticker/stickerPacks";
+import {sendSticker} from "./sticker/stickerOutbox";
 import {ipcRenderer, isElectron} from "../../../platform";
 import {copyText} from "../../util/clipboard";
 import EventType from "../../../wfc/client/wfcEvent";
@@ -234,9 +254,12 @@ import {vOnClickOutside} from '@vueuse/components'
 import SendMixMediaMessageView from "../view/SendMixMediaMessageView.vue";
 import avenginekitproxy from "../../../wfc/av/engine/avenginekitproxy";
 import avenginekit from "../../../wfc/av/internal/engine.min";
-import { buildCollectionUrl, buildPollUrl } from '../../../platformHelper'
+import {showPollHome} from "../../poll/pollUi";
+import {showCollectionCreate} from "../../collection/collectionUi";
 import { openInAppSubWindow } from '../../util/subWindowNavigator'
 import searchServerApi from "../../../api/searchServerApi";
+import AsrManager from "../../../asr/AsrManager";
+import {markRaw} from "vue";
 
 export default {
     name: "MessageInputView",
@@ -278,14 +301,19 @@ export default {
             stickerSuggestions: [],
             selectedStickerIdx: -1,
             stickerBarPos: { left: 0, bottom: 0, width: 0 },
-            allStickers: (() => {
+            // EmojiAndStickerConfig 里自定义的远端贴纸，也参与输入联想
+            customStickers: (() => {
                 try {
                     const conf = emojiConfig();
-                    return (conf.emojis || []).filter(e => e.category && e.category.startsWith('Sticker-'));
+                    return (conf.emojis || [])
+                        .filter(e => e.category && e.category.startsWith('Sticker-'))
+                        .map(e => ({url: e.data, keywords: e.aliases || [], builtin: false}));
                 } catch (e) {
                     return [];
                 }
             })(),
+            // 密聊不支持贴纸
+            enableSticker: true,
             tribute: null,
             recordingTime: '00:00',
             recordingTimer: null,
@@ -310,7 +338,15 @@ export default {
             hasInputContent: false,
 
             isCollectionEnable: !!Config.getCollectionServer(),
-            isPollEnable: !!Config.getPollServer()
+            isPollEnable: !!Config.getPollServer(),
+
+            // 实时语音输入，WebSocket 连接在主进程建立，只支持 Electron
+            enableAsrInput: isElectron() && !!Config.getAsrStreamServer(),
+            asrManager: null,
+            // idle：空闲；recording：录音中；finishing：已停止录音，等待剩余识别结果
+            asrInputState: 'idle',
+            // 打开右键菜单时输入框里的光标/选区，点菜单项时输入框已失焦，粘贴前要恢复
+            contextMenuRange: null,
         }
     },
     methods: {
@@ -346,6 +382,8 @@ export default {
         },
 
         onInput(e) {
+            // 语音输入过程中，用户编辑文本时结束语音输入。写入识别结果不会触发 input 事件
+            this.cancelAsrInput();
             this.notifyTyping(TypingMessageContent.TYPING_TEXT);
             this.updateStickerSuggestions();
             this.updateInputState();
@@ -353,13 +391,14 @@ export default {
 
         updateStickerSuggestions() {
             const text = (this.$refs.input?.textContent || '').trim();
-            if (!text) {
+            if (!text || !this.enableSticker) {
                 this.stickerSuggestions = [];
                 return;
             }
-            const matched = this.allStickers.filter(s =>
-                s.aliases && s.aliases.some(alias => alias === text)
-            );
+            const candidates = [];
+            loadedStickerPacks().forEach(pack => candidates.push(...pack.stickers));
+            candidates.push(...this.customStickers);
+            const matched = matchStickers(text, candidates);
             this.stickerSuggestions = matched;
             this.selectedStickerIdx = -1;
             if (matched.length) {
@@ -443,8 +482,7 @@ export default {
 
         sendStickerSuggestion(sticker) {
             if (!sticker) return;
-            const stk = new StickerMessageContent('', sticker.data, 200, 200);
-            wfc.sendConversationMessage(this.conversationInfo.conversation, stk);
+            this.sendSticker(sticker);
             this.$refs.input.innerHTML = '';
             this.updateInputState();
             this.stickerSuggestions = [];
@@ -463,22 +501,11 @@ export default {
             }
         },
         openCollectionWindow() {
-            if ((Config.APP_SERVER.indexOf('wildfirechat.net') >= 0 && Config.COLLECTION_SERVER.indexOf('wildfirechat.net') >= 0)
-                || (Config.APP_SERVER.indexOf('wildfirechat.net') === -1 && Config.COLLECTION_SERVER.indexOf('wildfirechat.net') === -1)) {
-                if (!this.sharedMiscState.isElectron) {
-                    openInAppSubWindow(this, '/collection/create', {
-                        groupId: this.conversationInfo.conversation.target
-                    });
-                    return;
-                }
-                const url = buildCollectionUrl({
-                    mode: 'create',
-                    groupId: this.conversationInfo.conversation.target
-                });
-                ipcRenderer.send(IpcEventType.SHOW_COLLECTION_WINDOW, {
-                    url: url,
-                    groupId: this.conversationInfo.conversation.target
-                });
+            let appServer = Config.getAppServer();
+            let collectionServer = Config.getCollectionServer();
+            if (collectionServer && ((appServer.indexOf('wildfirechat.net') >= 0 && collectionServer.indexOf('wildfirechat.net') >= 0)
+                || (appServer.indexOf('wildfirechat.net') === -1 && collectionServer.indexOf('wildfirechat.net') === -1))) {
+                showCollectionCreate(this, this.conversationInfo.conversation.target);
             } else {
                 this.$notify({
                     type: 'error',
@@ -487,22 +514,11 @@ export default {
             }
         },
         openPollWindow() {
-            if ((Config.APP_SERVER.indexOf('wildfirechat.net') >= 0 && Config.POLL_SERVER.indexOf('wildfirechat.net') >= 0)
-                || (Config.APP_SERVER.indexOf('wildfirechat.net') === -1 && Config.POLL_SERVER.indexOf('wildfirechat.net') === -1)) {
-                if (!this.sharedMiscState.isElectron) {
-                    openInAppSubWindow(this, '/poll', {
-                        groupId: this.conversationInfo.conversation.target
-                    });
-                    return;
-                }
-                const url = buildPollUrl({
-                    mode: 'home',
-                    groupId: this.conversationInfo.conversation.target
-                });
-                ipcRenderer.send(IpcEventType.SHOW_POLL_WINDOW, {
-                    url: url,
-                    groupId: this.conversationInfo.conversation.target
-                });
+            let appServer = Config.getAppServer();
+            let pollServer = Config.getPollServer();
+            if (pollServer && ((appServer.indexOf('wildfirechat.net') >= 0 && pollServer.indexOf('wildfirechat.net') >= 0)
+                || (appServer.indexOf('wildfirechat.net') === -1 && pollServer.indexOf('wildfirechat.net') === -1))) {
+                showPollHome(this, this.conversationInfo.conversation.target);
             } else {
                 this.$notify({
                     type: 'error',
@@ -603,6 +619,41 @@ export default {
             }
         },
 
+        onInputContextMenu(e) {
+            let input = this.$refs.input;
+            let selection = window.getSelection();
+            if (selection.rangeCount > 0 && input.contains(selection.getRangeAt(0).commonAncestorContainer)) {
+                this.contextMenuRange = selection.getRangeAt(0).cloneRange();
+            } else {
+                this.contextMenuRange = null;
+            }
+            this.$refs.menu.open(e);
+        },
+
+        /**
+         * 右键菜单「粘贴」。点击事件里没有 clipboardData，navigator.clipboard 也读不到复制的文件（只能拿到文件名），
+         * 所以 Electron 下恢复光标后让主进程执行 webContents.paste()，与 Ctrl/Command + V 一样走 handlePaste
+         */
+        pasteFromMenu(e) {
+            if (!isElectron()) {
+                this.handlePaste(e, 'menu');
+                return;
+            }
+            let input = this.$refs.input;
+            let range = this.contextMenuRange;
+            this.contextMenuRange = null;
+            if (!range || !input.contains(range.commonAncestorContainer)) {
+                range = document.createRange();
+                range.selectNodeContents(input);
+                range.collapse(false);
+            }
+            input.focus();
+            let selection = window.getSelection();
+            selection.removeAllRanges();
+            selection.addRange(range);
+            ipcRenderer.send(IpcEventType.PASTE);
+        },
+
         styleImageInEditor() {
             let imgs = this.$refs.input.getElementsByTagName('img')
             for (let img of imgs) {
@@ -657,6 +708,7 @@ export default {
         },
 
         cut() {
+            this.cancelAsrInput();
             let input = this.$refs['input'];
             let selection = window.getSelection();
             if (input && selection && selection.rangeCount > 0 && !selection.isCollapsed) {
@@ -681,6 +733,25 @@ export default {
             if (this.tribute && this.tribute.isActive) {
                 this.tributeReplaced = false;
                 return;
+            }
+
+            // 正在语音输入时：先停识别、等最后一段识别结果写进输入框，再发送，
+            // 否则最后半句会被丢掉（对齐 wf-enterprise-chat 4a2073d3）。等待期间连点只发一次。
+            if (this.asrInputState !== 'idle') {
+                // 回车要在 await 之前就拦下默认行为，否则等识别收尾的这段时间里，
+                // 回车已经往输入框里插了一个换行，会跟着消息一起发出去。Ctrl+Enter 换行由下面自己处理
+                if (e && e.preventDefault && !e.ctrlKey) {
+                    e.preventDefault();
+                }
+                if (this._asrSending) {
+                    return;
+                }
+                this._asrSending = true;
+                try {
+                    await this.stopAsrInputAndWait();
+                } finally {
+                    this._asrSending = false;
+                }
             }
 
             // let text = this.$refs['input'].textContent;
@@ -856,9 +927,26 @@ export default {
                 return;
             }
 
+            this.cancelAsrInput();
             this.insertHTML(emojiParse(emoji.data));
             this.focusInput();
             this.updateInputState();
+        },
+
+        onSelectSticker(sticker) {
+            this.showEmojiDialog = false;
+            this.sendSticker(sticker);
+            this.focusInput();
+        },
+
+        sendSticker(sticker) {
+            sendSticker(this.conversationInfo.conversation, sticker).catch(e => {
+                console.error('send sticker failed', e);
+                this.$notify({
+                    text: this.$t('conversation.sticker_send_failed'),
+                    type: 'warn'
+                });
+            });
         },
 
         createElementFromHTML(htmlString) {
@@ -926,6 +1014,8 @@ export default {
 
         toggleChannelMenu(toggle = true) {
             if (toggle) {
+                // 显示频道菜单时输入框被隐藏
+                this.cancelAsrInput();
                 this.$parent.$refs['conversationMessageList'].style.flexGrow = 1;
                 this.storeDraft(this.lastConversationInfo);
             } else {
@@ -991,7 +1081,8 @@ export default {
         initEmojiPicker() {
             window.__twemoji_base_url__ = Config.emojiBaseUrl();
             let config = emojiConfig();
-            if (this.conversationInfo.conversation.type === ConversationType.SecretChat) {
+            this.enableSticker = this.conversationInfo.conversation.type !== ConversationType.SecretChat;
+            if (!this.enableSticker) {
                 this.emojiCategories = config.emojiCategories.filter(c => !c.name.startsWith('Sticker'));
                 this.emojis = config.emojis.filter(c => !c.category.startsWith('Sticker'));
             } else {
@@ -1011,9 +1102,10 @@ export default {
             let type = conversation.conversationType;
 
             let mentionMenuItems = [];
-            if(Config.AI_ROBOT){
-                let aiRobotId = Config.AI_ROBOT;
-                let aiUserInfos = this.activeStore.getUserInfos([aiRobotId]);
+            let aiRobotIds = Config.getAiRobotIds();
+            let aiRobotIdSet = new Set(aiRobotIds);
+            if (aiRobotIds.length > 0) {
+                let aiUserInfos = this.activeStore.getUserInfos(aiRobotIds, '');
                 for (let aiInfo of aiUserInfos) {
                     mentionMenuItems.push({
                         key: aiInfo._displayName,
@@ -1025,7 +1117,6 @@ export default {
                         robot: true,
                     });
                 }
-
             }
             if(type === ConversationType.Group) {
                 let groupInfo = wfc.getGroupInfo(conversation.target);
@@ -1047,6 +1138,9 @@ export default {
                         groupMemberUserInfos = this.activeStore.getGroupMemberUserInfos(conversation.target, false);
                     }
                     groupMemberUserInfos.forEach((e) => {
+                        if (aiRobotIdSet.has(e.uid)) {
+                            return;
+                        }
                         mentionMenuItems.push({
                             key: e._displayName,
                             keyIgnoreFriendAlias: e._displayNameIgnoreFriendAlias,
@@ -1401,8 +1495,165 @@ export default {
             });
         },
 
+        toggleAsrInput() {
+            if (this.asrInputState === 'idle') {
+                this.startAsrInput();
+            } else if (this.asrInputState === 'recording') {
+                this.stopAsrInput();
+            }
+            // finishing：已停止录音，正在等待剩余识别结果，忽略点击
+        },
+
+        /**
+         * 开始实时语音输入。识别结果写入开始时的光标处，有选中的文本时替换选中的文本；光标不在输入框里时，写到末尾
+         */
+        startAsrInput() {
+            let input = this.$refs.input;
+            let selection = window.getSelection();
+            let range;
+            if (selection.rangeCount > 0 && input.contains(selection.getRangeAt(0).commonAncestorContainer)) {
+                range = selection.getRangeAt(0).cloneRange();
+            } else {
+                range = document.createRange();
+                range.selectNodeContents(input);
+                range.collapse(false);
+            }
+            if (document.activeElement !== input) {
+                input.focus();
+            }
+            selection.removeAllRanges();
+            selection.addRange(range.cloneRange());
+
+            // 识别文本写入的位置：写入第一段识别文本之前是 range，之后是 node
+            let asrText = {range, node: null};
+            if (!this.asrManager) {
+                this.asrManager = markRaw(new AsrManager());
+            }
+            this.asrInputState = 'recording';
+            this.asrManager.startRecognition({
+                onPartialResult: text => {
+                    this.updateAsrText(asrText, text);
+                },
+                onFinalResult: text => {
+                    // 没有识别出文字时，保留原来选中的文本
+                    if (text) {
+                        this.updateAsrText(asrText, text);
+                    }
+                    this.asrInputState = 'idle';
+                    this._finishAsrStop();
+                },
+                onError: message => {
+                    this.$notify({
+                        text: '语音识别错误: ' + message,
+                        type: 'error'
+                    });
+                    this.asrInputState = 'idle';
+                    this._finishAsrStop();
+                },
+            });
+        },
+
+        /**
+         * 用识别文本替换输入框中语音识别的文本，光标原本在识别文本末尾时，移到新的识别文本末尾。
+         * 直接修改 DOM 不会触发 input 事件，不会被当成用户编辑
+         */
+        updateAsrText(asrText, text) {
+            let selection = window.getSelection();
+            let node = asrText.node;
+            let caretFollows;
+            if (!node) {
+                if (!text) {
+                    return;
+                }
+                let current = selection.rangeCount > 0 ? selection.getRangeAt(0) : null;
+                caretFollows = !!current
+                    && current.startContainer === asrText.range.startContainer && current.startOffset === asrText.range.startOffset
+                    && current.endContainer === asrText.range.endContainer && current.endOffset === asrText.range.endOffset;
+                node = document.createTextNode(text);
+                asrText.range.deleteContents();
+                asrText.range.insertNode(node);
+                asrText.node = node;
+            } else {
+                // 替换文本节点的内容后，节点内的光标会回到节点开头，所以先判断
+                caretFollows = selection.rangeCount > 0 && selection.isCollapsed
+                    && selection.focusNode === node && selection.focusOffset === node.length;
+                node.data = text;
+            }
+            if (caretFollows) {
+                selection.collapse(node, node.length);
+            }
+            this.updateInputState();
+            // 识别文本超过输入框高度时，把最新一句滚进可视区
+            if (caretFollows) {
+                this.$nextTick(() => {
+                    let el = this.$refs.input;
+                    if (el) {
+                        el.scrollTop = el.scrollHeight;
+                    }
+                });
+            }
+        },
+
+        /**
+         * 停止录音，剩余识别结果返回后结束语音输入
+         */
+        stopAsrInput() {
+            this.asrInputState = 'finishing';
+            this.asrManager.stopRecognition();
+        },
+
+        /**
+         * 停止录音并等最后一段识别结果写入输入框（发送时用）。
+         * 语音服务不响应时最多等 5 秒，到点按输入框已有内容发送（对齐 wf-enterprise-chat 4a2073d3）。
+         */
+        stopAsrInputAndWait() {
+            if (this.asrInputState === 'idle') {
+                return Promise.resolve();
+            }
+            return new Promise(resolve => {
+                this._asrStopResolve = resolve;
+                this._asrStopTimer = setTimeout(() => {
+                    this._asrStopTimer = null;
+                    // 超时：不再等，取消识别（丢掉之后才回来的结果，免得写进已经发出、清空的输入框），
+                    // 按输入框已有内容发送
+                    if (this._asrStopResolve) {
+                        this.cancelAsrInput();
+                    }
+                }, 5000);
+                // 已经在收尾（用户先点了停止）就不用再停一次
+                if (this.asrInputState === 'recording') {
+                    this.stopAsrInput();
+                }
+            });
+        },
+
+        /** 语音输入会话真的结束了（识别结果返回 / 出错 / 超时 / 取消）时，唤醒等待发送的一方 */
+        _finishAsrStop() {
+            if (this._asrStopTimer) {
+                clearTimeout(this._asrStopTimer);
+                this._asrStopTimer = null;
+            }
+            if (this._asrStopResolve) {
+                let resolve = this._asrStopResolve;
+                this._asrStopResolve = null;
+                resolve();
+            }
+        },
+
+        /**
+         * 结束语音输入，丢弃还没返回的识别结果，已写入输入框的文本保持不变
+         */
+        cancelAsrInput() {
+            if (this.asrInputState !== 'idle') {
+                this.asrManager.cancelRecognition();
+                this.asrInputState = 'idle';
+            }
+            this._finishAsrStop();
+        },
+
         setupConversationInput() {
             this.$refs.input.innerHTML = '';
+            this.hideStickerSuggestions();
             this.restoreDraft();
             this.initMention(this.conversationInfo.conversation)
             this.focusInput();
@@ -1438,6 +1689,7 @@ export default {
     },
 
     deactivated() {
+        this.cancelAsrInput();
         if (!this.sharedConversationState.showChannelMenu) {
             this.storeDraft(this.lastConversationInfo);
             // this.$refs['input'].innerHTML = '';
@@ -1477,9 +1729,12 @@ export default {
 
     created() {
         wfc.eventEmitter.on(EventType.GroupMembersUpdate, this.onGroupMembersUpdate)
+        // 提前加载贴纸包，输入联想要用
+        loadStickerPacks();
     },
 
     unmounted() {
+        this.cancelAsrInput();
         if (isElectron()) {
             ipcRenderer.removeAllListeners('screenshots-ok');
         }
@@ -1492,6 +1747,8 @@ export default {
     watch: {
         conversationInfo() {
             if (this.lastConversationInfo && !this.conversationInfo.conversation.equal(this.lastConversationInfo.conversation)) {
+                // 切换会话时结束语音输入，已写入输入框的文本会保存到之前会话的草稿中
+                this.cancelAsrInput();
                 this.$nextTick(() => {
                     if (this.sharedConversationState.showChannelMenu) {
                         this.$parent.$refs['conversationMessageList'].style.flexGrow = 1;
@@ -1524,6 +1781,8 @@ export default {
                         this.setupConversationInput();
                     })
                 } else {
+                    // 禁言时输入框被隐藏
+                    this.cancelAsrInput();
                     this.$parent.$refs['conversationMessageList'].style.flexGrow = 1;
                 }
             }
@@ -1580,7 +1839,8 @@ export default {
     components: {
         ChannelMenuView,
         QuoteMessageView,
-        VEmojiPicker
+        EmojiStickerPanel,
+        StickerView,
     },
     directives: {
         vOnClickOutside,
@@ -1605,11 +1865,6 @@ export default {
 .message-input-container.resized .message-input-section {
     flex: 1 1 auto;
     min-height: 150px;
-}
-
-/*pls refer to https://vue-loader.vuejs.org/guide/scoped-css.html#child-component-root-elements*/
-#emoji >>> .container-emoji {
-    height: 280px;
 }
 
 .emoji-popup {
@@ -1671,11 +1926,6 @@ export default {
     height: 3px;
 }
 
-.sticker-suggestion-list::-webkit-scrollbar-thumb {
-    background-color: var(--scrollbar-thumb);
-    border-radius: var(--radius-sm);
-}
-
 .sticker-suggestion-item {
     flex-shrink: 0;
     width: 56px;
@@ -1689,12 +1939,6 @@ export default {
     transition: border-color 0.12s, background-color 0.12s;
     background-color: var(--background-item-placeholder);
     overflow: hidden;
-}
-
-.sticker-suggestion-item img {
-    width: 100%;
-    height: 100%;
-    object-fit: cover;
 }
 
 .sticker-suggestion-item:hover {
@@ -1826,6 +2070,22 @@ export default {
 .record-icon.active {
     color: var(--text-danger);
     animation: glow 2s infinite;
+}
+
+/* 实时语音输入：SVG 图标和字体图标一样大，颜色跟随文字颜色；录音中闪烁，等待剩余识别结果时保持主色调 */
+.asr-icon svg {
+    display: block;
+    width: 1em;
+    height: 1em;
+}
+
+.asr-icon.recording {
+    color: var(--accent-color);
+    animation: glow 1.2s ease-in-out infinite;
+}
+
+.asr-icon.finishing {
+    color: var(--accent-color);
 }
 
 /* 录音动画样式 */

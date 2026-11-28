@@ -6,32 +6,32 @@
  *
  message in json format
  {
- "conversation":{
- "conversationType": 0,
- "target": "UZUWUWuu",
- "line": 0,
- }
- "from": "UZUWUWuu",
- "content": {
- "type": 1,
- "searchableContent": "1234",
- "pushContent": "",
- "content": "",
- "binaryContent": "",
- "localContent": "",
- "mediaType": 0,
- "remoteMediaUrl": "",
- "localMediaPath": "",
- "mentionedType": 0,
- "mentionedTargets": [ ]
- },
- "messageId": 52,
- "direction": 1,
- "status": 5,
- "messageUid": 75735276990792720,
- "timestamp": 1550849394256,
- "to": ""
- }
+        "conversation":{
+            "conversationType": 0,
+            "target": "UZUWUWuu",
+            "line": 0,
+        }
+        "from": "UZUWUWuu",
+        "content": {
+            "type": 1,
+            "searchableContent": "1234",
+            "pushContent": "",
+            "content": "",
+            "binaryContent": "",
+            "localContent": "",
+            "mediaType": 0,
+            "remoteMediaUrl": "",
+            "localMediaPath": "",
+            "mentionedType": 0,
+            "mentionedTargets": [ ]
+        },
+        "messageId": 52,
+        "direction": 1,
+        "status": 5,
+        "messageUid": 75735276990792720,
+        "timestamp": 1550849394256,
+        "to": ""
+    }
  */
 import Conversation from '../model/conversation'
 import NotificationMessageContent from './notification/notificationMessageContent'
@@ -167,7 +167,7 @@ export default class Message {
                 msg.status = MessageStatus.Sent;
             } else {
                 msg.conversation = new Conversation(obj.conversation.type, obj.conversation.target, obj.conversation.line);
-
+     
                 // in
                 msg.direction = 1;
                 msg.status = MessageStatus.Unread;
@@ -279,7 +279,6 @@ export default class Message {
         }
         return msg;
     }
-
     static toMessagePayload(message) {
         return message.messageContent.encode();
     }
