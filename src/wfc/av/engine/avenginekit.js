@@ -33,6 +33,7 @@ export default class WfcAVEngineKit {
       此开关只影响本端发布, 订阅端自动识别对端方案。只能在通话或者会议开始前设置。 */
     static ENABLE_SIMULCAST = false;
 
+
     /**
      屏幕分享替换模式。为ture时，屏幕分享会替换摄像头的数据流。为false时，屏幕分享会再单独发起一路，不会影响摄像头的输入。
      */
@@ -64,11 +65,14 @@ export default class WfcAVEngineKit {
      */
     static SMALL_STREAM_FPS = 8;
 
-    static VIDEO_PROFILE = VideoProfile.VPDEFAULT;
+
+    // 默认码率对齐 wf-enterprise-chat 181b27a5：从 VP360P(15fps/800kbps) 升到 VP360P_4(30fps/1200kbps)
+    static VIDEO_PROFILE = VideoProfile.VP360P_4;
 
     // 可参考 {@link videoProfile} 里面的bitrate，仅非替换模式生效。
     // 屏幕共享的分辨率等，需通过{@link startScreenShare} 设置
     static SCREEN_SHARE_MAX_BITRATE = 3600;
+
     /**
      * 高级版音视频 SDK 有效
      * 是否强制使用 TCP 传输媒体数据
@@ -78,6 +82,7 @@ export default class WfcAVEngineKit {
      */
 
     static FORCE_MEDIA_OVER_TCP = false;
+
     /**
      * 没有麦克风和音频输出设备时，是否允许发起或参加音视频通话
      * @type {boolean}

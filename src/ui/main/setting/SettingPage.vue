@@ -1,5 +1,5 @@
 <template>
-    <section class="setting-container">
+    <section class="setting-container" :class="{standalone}">
         <!-- 左侧菜单栏 -->
         <div class="setting-menu-panel">
             <!-- 设置标题头部 -->
@@ -32,7 +32,8 @@
             </ul>
         </div>
 
-        <ResizeBar/>
+        <!-- 独立窗口里不拖：分栏宽度是全局共享的，拖了会连主窗口的列表一起变 -->
+        <ResizeBar v-if="!standalone"/>
 
         <!-- 右侧内容区域 -->
         <div class="setting-content-panel">
@@ -63,6 +64,7 @@
                             <input type="checkbox" role="switch" :checked="sharedMiscState.enableConversationListFilter"
                                    @change="setEnableConversationListFilter($event.target.checked)">
                         </div>
+
                         <div class="card-row switch" v-if="sharedMiscState.isCommercialServer">
                             <div class="row-info">
                                 <span class="row-title">{{ $t('setting.sync_draft') }}</span>
@@ -126,6 +128,17 @@
                                v-bind:disabled="!sharedMiscState.enableNotification"
                                :checked="sharedMiscState.enableNotificationMessageDetail"
                                @change="enableNotificationDetail($event.target.checked)">
+                    </div>
+                    <!-- 用户设置 VoipSilent（多端同步），关闭后来电不响铃（对齐 wf-enterprise-chat d6e3f7d2） -->
+                    <div class="card-row switch">
+                        <div class="row-info">
+                            <span class="row-title">接收语音或视频来电通知</span>
+                            <span class="row-desc">关闭后来电时不再响铃</span>
+                        </div>
+                        <input type="checkbox"
+                               role="switch"
+                               :checked="receiveVoipNotification"
+                               @change="setReceiveVoipNotification($event.target.checked)">
                     </div>
                 </div>
             </div>
@@ -290,6 +303,10 @@
                         <span class="link-separator">|</span>
                         <a href="javascript:" @click.prevent.stop="openLogDir">日志目录</a>
                     </template>
+                    <template v-if="sharedMiscState.isElectron && !sharedMiscState.isOhos">
+                        <span class="link-separator">|</span>
+                        <a href="javascript:" class="reset-client-id-link" @click.prevent.stop="resetClientId">重置设备ID</a>
+                    </template>
                 </div>
             </div>
         </div>
@@ -316,11 +333,15 @@ import { getItem, setItem } from '../../util/storageHelper';
 import ChangePasswordView from './ChangePasswordView';
 import ResetPasswordView from './ResetPasswordView';
 import BackupRestoreView from '../../../backup/BackupRestoreView.vue';
-import { shell } from '../../../platform';
+import { shell, app } from '../../../platform';
 import IpcEventType from '../../../ipcEventType';
 import avenginekit from '../../../wfc/av/internal/engine.min';
 import Config from '../../../config';
+import updateServerApi from '../../../api/updateServerApi';
 import ResizeBar from '../../common/ResizeBar.vue';
+import UserSettingScope from '../../../wfc/client/userSettingScope';
+import {isVoipRingEnabled} from '../../voip/voipRing';
+import {runningBackupKind} from '../../../backup/backupRunning';
 
 export default {
     name: 'SettingPage',
@@ -329,6 +350,9 @@ export default {
             sharedMiscState: store.state.misc,
             sharedContactState: store.state.contact,
             openPcChatTimeoutHandler: 0,
+            // 备份中关窗，用户已确认中断
+            closeConfirmed: false,
+            receiveVoipNotification: isVoipRingEnabled(),
             appVersion: '',
             langs: [{ lang: 'zh-CN', name: '简体中文' }, { lang: 'zh-TW', name: '繁體中文' }, { lang: 'en', name: 'English' }],
             themes: [{ id: 'system', name: '跟随系统' }, { id: 'light', name: '浅色' }, { id: 'dark', name: '暗黑' }],
@@ -346,9 +370,58 @@ export default {
             let appPath = wfc.getAppPath();
             shell.openPath(appPath);
         },
+        resetClientId() {
+            const confirmed = window.confirm('警告：重置设备ID会删除本地所有内容（包括聊天记录、设置等），重置后需要重启应用。\n\n是否确认重置？');
+            if (!confirmed) {
+                return;
+            }
+            try {
+                wfc.resetClientId();
+            } catch (e) {
+                console.error('resetClientId error', e);
+                window.alert('重置设备ID失败，请重试。');
+                return;
+            }
+
+            const doRestart = () => {
+                try {
+                    // 清理登录状态，避免重启后仍保持旧会话
+                    clear();
+                    wfc.disconnect();
+                    if (isElectron()) {
+                        ipcRenderer.send(IpcEventType.LOGOUT);
+                    }
+                    if (app && app.restart) {
+                        app.restart();
+                    } else {
+                        throw new Error('restart not available');
+                    }
+                } catch (e) {
+                    console.error('restart app error', e);
+                    window.alert('自动重启失败，请关闭应用后手动启动。');
+                }
+            };
+
+            let restartTimer = setTimeout(doRestart, 2000);
+            this.$alert({
+                name: 'reset-client-id-restart-alert',
+                title: '应用即将重启',
+                content: '重置完成，应用将在 2 秒后自动重启。',
+                confirmText: '立即重启',
+                cancelText: '取消',
+                confirmButtonType: 'primary',
+                confirmCallback: () => {
+                    clearTimeout(restartTimer);
+                    doRestart();
+                },
+                cancelCallback: () => {
+                    // 不操作，自动重启计时器继续
+                }
+            });
+        },
         checkForUpdates() {
             if (isElectron()) {
-                ipcRenderer.send(IpcEventType.CHECK_FOR_UPDATES);
+                updateServerApi.checkForUpdates(true);
             }
         },
         showChangePasswordContextMenu(event) {
@@ -413,6 +486,15 @@ export default {
 
         enableNotification(enable) {
             store.setEnableNotification(enable)
+        },
+        setReceiveVoipNotification(enable) {
+            this.receiveVoipNotification = enable;
+            wfc.setUserSetting(UserSettingScope.VoipSilent, '', enable ? '0' : '1', () => {
+                // do nothing
+            }, (code) => {
+                this.receiveVoipNotification = !enable;
+                this.$notify({text: '设置失败 ' + code, type: 'error'});
+            });
         },
         enableMinimize(enable) {
             store.setEnableMinimize(enable)
@@ -506,19 +588,57 @@ export default {
 
         handleLogoError(e) {
             e.target.style.display = 'none';
-        }
+        },
+
+        /**
+         * 本地备份 / 恢复跑在设置窗口里，关窗就中断了，关之前先拦下（对齐 wf-enterprise-chat cc6e5d78）。
+         * 退出登录时主进程关子窗口不受这里影响
+         */
+        onBeforeUnload(e) {
+            let kind = runningBackupKind();
+            if (!kind || this.closeConfirmed) {
+                return;
+            }
+            // Electron 里 returnValue 不是 undefined 就会取消关窗，不弹系统确认框
+            e.returnValue = false;
+            if (kind === 'restore') {
+                // 恢复中途不能取消，恢复界面也不让取消
+                this.$notify({text: '正在恢复聊天记录，请等恢复完成后再关闭', type: 'warn'});
+                return;
+            }
+            this.$alert({
+                name: 'close-setting-window-alert',
+                content: '正在备份聊天记录，关闭窗口会中断备份，确定关闭吗？',
+                confirmText: '关闭',
+                cancelText: '取消',
+                confirmButtonType: 'danger',
+                confirmCallback: () => {
+                    this.closeConfirmed = true;
+                    window.close();
+                },
+            });
+        },
     },
 
     async mounted() {
         window.addEventListener('blur', this.blurListener)
+        if (this.standalone) {
+            document.title = this.$t('setting.setting');
+            window.addEventListener('beforeunload', this.onBeforeUnload);
+        }
         if (isElectron()) {
             this.appVersion = await ipcRenderer.invoke('get-app-version');
         }
     },
     beforeUnmount() {
         window.removeEventListener('blur', this.blurListener)
+        window.removeEventListener('beforeunload', this.onBeforeUnload);
     },
     computed: {
+        // PC 设置独立窗口（#/setting）；网页版是主界面里的 /home/setting
+        standalone() {
+            return this.$route.path === '/setting';
+        },
         currentLang() {
             let lang = getItem('lang')
             lang = lang ? lang : 'zh-CN';
@@ -596,6 +716,17 @@ export default {
     border-bottom-right-radius: var(--main-border-radius);
     background: var(--background-primary);
     overflow: hidden;
+}
+
+/* 独立窗口：铺满窗口，左栏固定宽度 */
+.setting-container.standalone {
+    height: 100vh;
+    border-radius: 0;
+}
+
+.setting-container.standalone .setting-menu-panel {
+    width: 200px;
+    flex: 0 0 200px;
 }
 
 /* --- 左侧选项栏 --- */
@@ -1075,6 +1206,14 @@ export default {
     color: var(--border-strong);
     font-size: var(--font-size-xs);
     user-select: none;
+}
+
+.about-links a.reset-client-id-link {
+    color: var(--color-error, #ff4d4f);
+}
+
+.about-links a.reset-client-id-link:hover {
+    color: var(--color-error-hover, #ff7875);
 }
 
 </style>

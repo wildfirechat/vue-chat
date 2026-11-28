@@ -226,6 +226,7 @@ export default {
     font-size: var(--font-size-sm);
     line-height: 1.5;
     /*max-height: 1000px;*/
+    /* 自身不设宽度上限：由消息行容器统一控制（max(400px, 可用宽度75%)），短消息仍按内容自适应 */
     max-width: none;
     word-spacing: normal;
     word-break: break-word;

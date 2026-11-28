@@ -25,7 +25,10 @@
                             class="member-grid-item"
                             @click="onClickMember(user)"
                         >
-                            <img :src="user.portrait" @error="onImgError($event)" class="member-avatar"/>
+                            <span class="member-avatar-wrapper">
+                                <img :src="user.portrait" @error="onImgError($event)" class="member-avatar"/>
+                                <span v-if="isUserOnline(user)" class="online-indicator" title="在线"></span>
+                            </span>
                             <p class="member-name">{{ user._displayName || user.displayName }}</p>
                         </div>
                         <template #content>
@@ -85,6 +88,15 @@
                         <span class="edit-icon">&#9998;</span>
                     </div>
                 </label>
+                <div class="group-todo-entry" @click="showGroupQrCode">
+                    <span>群二维码</span>
+                    <i class="row-chevron icon-ion-ios-arrow-right"></i>
+                </div>
+                <!-- 群主管理权转让、解散群组挪进群管理（对齐 wf-enterprise-chat 2a554bfa） -->
+                <div v-if="enableDismissGroup" class="group-todo-entry" @click="showGroupManage">
+                    <span>群管理</span>
+                    <i class="row-chevron icon-ion-ios-arrow-right"></i>
+                </div>
                 <label>
                     {{ $t('group.alias') }}
                     <div class="input-wrapper">
@@ -116,9 +128,6 @@
             <div v-if="enableQuitGroup" @click="quitGroup" class="conversation-action-item">
                 {{ $t('conversation.quit_group') }}
             </div>
-            <div v-if="enableDismissGroup" @click="dismissGroup" class="conversation-action-item">
-                {{ $t('conversation.dismiss_group') }}
-            </div>
         </div>
     </div>
 </template>
@@ -137,6 +146,9 @@ import MessageContentMediaType from "../../../wfc/messages/messageContentMediaTy
 import MessageContentType from "../../../wfc/messages/messageContentType";
 import {isElectron} from "../../../platform";
 import {showComplainAlert} from "./conversationComplainHelper";
+import GroupQrCodeDialog from "./GroupQrCodeDialog.vue";
+import GroupManageDialog from "./GroupManageDialog.vue";
+import AvatarCropper from "../user/AvatarCropper.vue";
 
 export default {
     name: "GroupConversationInfoView",
@@ -188,6 +200,49 @@ export default {
 
     components: { UserCardView },
     methods: {
+        /** 群二维码：群资料入口，扫码可加群（对齐 wf-enterprise-chat c50b7d41、2903246f）；样式参考微信 */
+        showGroupQrCode() {
+            this.$modal.show(GroupQrCodeDialog, {
+                groupId: this.conversationInfo.conversation.target,
+            }, null, {
+                name: 'group-qrcode-modal',
+                width: 420,
+                height: 'auto',
+                clickToClose: true,
+            });
+        },
+
+        /** 群管理：转让群主、解散群组（对齐 wf-enterprise-chat 2a554bfa） */
+        showGroupManage() {
+            this.$modal.show(GroupManageDialog, {
+                groupId: this.conversationInfo.conversation.target,
+                selfUserId: wfc.getUserId(),
+                members: this.groupMemberUserInfos,
+                isOwner: true,
+                onDismiss: () => {
+                    this.$alert({
+                        title: '解散群组',
+                        content: '确定解散群组？',
+                        confirmText: '确定',
+                        confirmButtonType: 'danger',
+                        cancelText: '取消',
+                        confirmCallback: () => {
+                            this.$modal.hide('group-manage-modal');
+                            this.activeStore.dismissGroup(this.conversationInfo.conversation.target);
+                        },
+                        cancelCallback: () => {
+                            // do nothing
+                        }
+                    });
+                },
+            }, null, {
+                name: 'group-manage-modal',
+                width: 380,
+                height: 'auto',
+                clickToClose: true,
+            });
+        },
+
         onReceiveMessage(msg, hasMore) {
             if (msg.conversation.equal(this.conversationInfo.conversation) && msg.messageContent.type === MessageContentType.RejectJoinGroup) {
                 let content = msg.messageContent;
@@ -201,6 +256,9 @@ export default {
         },
         onUserInfosUpdate() {
             this.groupMemberUserInfos = this.activeStore.getConversationMemberUsrInfos(this.conversationInfo.conversation);
+        },
+        isUserOnline(user) {
+            return this.activeStore.isUserOnline(user.uid);
         },
         showCreateConversationModal() {
             let successCB = users => {
@@ -281,9 +339,16 @@ export default {
         },
 
         quitGroup() {
+            // 群主也是「退出群聊」：服务端自动转让（管理员优先，其次最早入群），只剩自己则解散（对齐 wf-enterprise-chat 2a554bfa）
+            let content = '确定退出群组？';
+            let groupInfo = this.conversationInfo.conversation._target;
+            if (groupInfo && groupInfo.owner === wfc.getUserId()) {
+                let memberCount = (this.groupMemberUserInfos || []).length || groupInfo.memberCount || 0;
+                content = memberCount <= 1 ? '群里只剩你一人，退出后群聊将解散。' : '你是群主，退出后群主身份将自动转让给其他成员（管理员优先）。';
+            }
             this.$alert({
                 title: '退出群组',
-                content: '确定退出群组？',
+                content,
                 confirmText: '确定',
                 confirmButtonType: 'danger',
                 cancelText: '取消',
@@ -338,6 +403,32 @@ export default {
 
         onPickFile(event) {
             let file = event.target.files[0];
+            if (!file) {
+                return;
+            }
+            // 群头像也先裁剪再上传（对齐 wf-enterprise-chat ac77e5b6、a64c8faf）
+            event.target.value = '';
+            let src = URL.createObjectURL(file);
+            this.$modal.show(AvatarCropper, {
+                src,
+                onConfirm: (blob) => {
+                    this.$modal.hide('avatar-cropper-modal');
+                    URL.revokeObjectURL(src);
+                    this.uploadGroupPortrait(new File([blob], 'group-avatar.jpg', {type: 'image/jpeg'}));
+                },
+                onCancel: () => {
+                    this.$modal.hide('avatar-cropper-modal');
+                    URL.revokeObjectURL(src);
+                },
+            }, null, {
+                name: 'avatar-cropper-modal',
+                width: 380,
+                height: 'auto',
+                clickToClose: false,
+            });
+        },
+
+        uploadGroupPortrait(file) {
             wfc.uploadMedia(file.name, file, MessageContentMediaType.Portrait, (url) => {
                 wfc.modifyGroupInfo(this.conversationInfo.conversation.target, ModifyGroupInfoType.Modify_Group_Portrait, url, [], null, () => {
                     console.log('modify group portrait success', url);
@@ -640,6 +731,22 @@ export default {
     -webkit-user-drag: none;
 }
 
+.member-avatar-wrapper {
+    position: relative;
+    display: inline-flex;
+}
+
+.online-indicator {
+    position: absolute;
+    right: -2px;
+    bottom: -2px;
+    width: 10px;
+    height: 10px;
+    border: 1.5px solid var(--background-primary);
+    border-radius: 50%;
+    background-color: var(--status-success);
+}
+
 .member-name {
     margin-top: 4px;
     font-size: 11px;
@@ -765,6 +872,21 @@ export default {
 
 .conversation-action-item:active {
     background: var(--background-item-placeholder);
+}
+
+.group-info-section .group-todo-entry {
+    width: 100%;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    margin-top: 16px;
+    font-size: var(--font-size-xs);
+    color: var(--text-primary);
+    cursor: pointer;
+}
+
+.group-info-section .group-todo-entry i {
+    color: var(--text-tertiary);
 }
 
 .group-info-section .switch {

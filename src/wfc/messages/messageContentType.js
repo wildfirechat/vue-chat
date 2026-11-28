@@ -26,6 +26,7 @@ export default class MessageContentType {
     static Streaming_Text_Generating = 14;
     //流式文本消息
     static Streaming_Text_Generated = 15;
+
     // 消息未能送达
     static NOT_DELIVERED = 16;
 
@@ -38,6 +39,7 @@ export default class MessageContentType {
     // 投票消息类型
     static Poll = 18;           // 投票创建消息
     static Poll_Result = 19;    // 投票结果消息
+
     static Meeting_Minutes = 25; // 会议纪要消息
     static Transcription = 26;          // 转录消息（语音转文字）
     static Mark_Unread_Sync = 31;
@@ -91,7 +93,6 @@ export default class MessageContentType {
 
     static ModifyGroupExtra_Notification = 122;
     static ModifyGroupMemberExtra_Notification = 123;
-
     static ModifyGroupSetting_Notification = 124;
     static RejectJoinGroup = 125;
 
@@ -116,10 +117,13 @@ export default class MessageContentType {
     static VOIP_REMOTE_CONTROL_ACCEPT_INVITE = 432;
     static VOIP_REMOTE_CONTROL_ACCEPT_REQUEST = 433;
     static VOIP_REMOTE_CONTROL_END = 434;
+
     static MESSAGE_CONTENT_TYPE_FEED = 501;
     static MESSAGE_CONTENT_TYPE_COMMENT = 502;
+
     static MESSAGE_CONTENT_TYPE_MIX_MULTI_MEDIA_TEXT= 510;
     static MESSAGE_CONTENT_TYPE_MIX_FILE_TEXT= 511;
+
     // 恢复请求 - iOS端请求从PC恢复
     static MESSAGE_CONTENT_TYPE_RESTORE_REQUEST = 610;
     // 恢复响应 - PC端响应该恢复请求

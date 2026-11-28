@@ -81,12 +81,15 @@
     "mark_as_unread": "標記為未讀",
     "mark_as_read": "標記為已讀",
     "action_tip_emoji": "發送表情",
+    "emoji_tab": "表情",
+    "sticker_send_failed": "表情發送失敗",
     "action_tip_file": "發送文件",
     "action_tip_screenshot": "截圖",
     "action_tip_screenshot_hide": "隱藏當前視窗截圖",
     "action_tip_history": "聊天記錄",
     "action_tip_ptt": "按住對講",
     "action_tip_voice": "發送語音",
+    "action_tip_asr_input": "語音輸入",
     "action_tip_collection": "群接龍",
     "action_tip_audio_call": "語音通話",
     "action_tip_video_call": "視頻通話",
@@ -129,6 +132,19 @@
     "search_message_history": "搜索聊天記錄...",
     "result_empty": "沒有搜尋結果"
   },
+  "message_history": {
+    "title_single": "與\"{0}\"的聊天記錄",
+    "title_group": "\"{0}\"的聊天記錄",
+    "file": "檔案",
+    "media": "圖片與影片",
+    "link": "連結",
+    "date": "日期",
+    "member": "群成員",
+    "view_context": "查看上下文",
+    "back": "返回",
+    "empty": "暫無聊天記錄",
+    "this_month": "本月"
+  },
   "file_record": {
     "no_more": "沒有更多文件",
     "all_file_load": "已加載全部文件 :("
@@ -164,6 +180,7 @@
     "workspace": "工作台",
     "conference": "會議",
     "ai": "AI",
+    "more": "更多",
     "setting": "設定"
   },
   "common": {
@@ -223,6 +240,21 @@
     "gen_qr_code": "二維碼生成中",
     "send_to_friend": "發送給朋友...",
     "share_to_friend": "分享給朋友..."
+  },
+  "mmpreview": {
+    "prev": "上一張",
+    "next": "下一張",
+    "zoom_in": "放大",
+    "zoom_out": "縮小",
+    "actual_size": "原始尺寸",
+    "fit_window": "適應視窗",
+    "rotate": "旋轉",
+    "pin": "置頂",
+    "unpin": "取消置頂",
+    "maximize": "最大化",
+    "restore": "還原",
+    "close": "關閉",
+    "load_failed": "載入失敗"
   },
   "poll": {
     "poll": "投票",
@@ -297,7 +329,23 @@
     "forward_public_poll_tip": "公開投票可以轉發給其他群或好友，是否立即轉發？",
     "forward_not_implemented": "轉發功能尚未實現",
     "result_stats": "{totalVotes}票 · {voterCount}人參與",
-    "poll_updated": "投票有更新"
+    "poll_updated": "投票有更新",
+    "create_poll_subtitle": "建立一個新的群投票",
+    "my_polls_subtitle": "查看我發起的投票",
+    "no_polls": "暫無投票記錄",
+    "publish": "發佈",
+    "max_select": "最多選幾項",
+    "option_count": "{count}項",
+    "max_options_limit": "最多只能新增{count}個選項",
+    "poll_create_success": "投票建立成功",
+    "vote_count": "{count}票",
+    "selected_count": "已選{count}/{max}",
+    "minutes_left": "還剩{minutes}分鐘",
+    "view_result": "查看結果",
+    "join_action": "參與投票",
+    "forward": "轉發",
+    "forward_coming_soon": "轉發投票功能開發中",
+    "service_not_configured": "投票服務未配置"
   },
   "collection": {
     "collection": "接龍",
@@ -344,6 +392,15 @@
     "collection_creating": "建立中...",
     "collection_create_success": "接龍建立成功",
     "collection_create_failed": "建立失敗",
-    "collection_not_in_group": "您已不在該群組中"
+    "collection_not_in_group": "您已不在該群組中",
+    "collection_template_example": "姓名 - 手機號",
+    "collection_template_label": "模板: ",
+    "collection_end_time": "截止時間",
+    "collection_no_end_time": "無截止時間",
+    "collection_creator_suffix": "{name} 發起的接龍",
+    "people_count": "{count}人",
+    "more_participants": "等{count}人參與",
+    "collection_update_success": "更新成功",
+    "collection_update_failed": "更新失敗"
   }
 }

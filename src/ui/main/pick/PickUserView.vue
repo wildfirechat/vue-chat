@@ -8,42 +8,34 @@
             </div>
             <template v-if="showOrganization && orgServiceAvailable">
                 <div class="pick-category-container">
-                    <div @click="toggleOrganizationSection" class="category-item-container">
-                        <i class="arrow right" v-bind:class="{down: expandOrganizationSection}"></i>
-                        <div class="category-item">
-                            <span class="title">组织结构</span>
-                        </div>
-                    </div>
-                    <div v-show="expandOrganizationSection" class="organization-section">
-                        <div v-if="organizationPathList.length" class="pick-source-nav">
-                            <ul>
-                                <li v-for="org in organizationPathList" :key="org.id">
-                                    <a href="#" @click.prevent="loadAndShowOrganization(org)">{{ org.name }}</a>
-                                </li>
-                            </ul>
-                        </div>
-                        <CheckableOrganizationTreeView
-                            ref="checkableOrganizationTreeView"
-                            :search-query="filterQuery"
-                            @organization-path-update="onOrganizationPathUpdate"/>
-                    </div>
+                    <!-- 组织架构保持原有布局，不做折叠改动；选人界面只额外增加机器人分组 -->
+                    <CheckableOrganizationTreeView :search-query="filterQuery"
+                                                   @depth-change="insideOrganization = $event > 1"/>
 
-                    <div @click="toggleContactSection" class="category-item-container">
-                        <i class="arrow right" v-bind:class="{down: expandContactSection}"></i>
-                        <div class="category-item">
-                            <span class="title">联系人</span>
-                            <span class="desc">{{ filterUsers.length }}</span>
+                    <!-- 机器人：位于组织架构下面、联系人上面；和联系人一样点击展开，默认收起 -->
+                    <RobotPickEntry :visible="!insideOrganization"
+                                    :search-query="filterQuery"
+                                    :initial-checked-users="initialCheckedUsers"
+                                    :uncheckable-users="uncheckableUsers"/>
+
+                    <div class="contact-category-section">
+                        <div @click="toggleContactSection" class="category-item-container">
+                            <i class="arrow right" v-bind:class="{down: expandContactSection}"></i>
+                            <div class="category-item">
+                                <span class="title">联系人</span>
+                                <span class="desc">{{ filterUsers.length }}</span>
+                            </div>
                         </div>
-                    </div>
-                    <div v-show="expandContactSection" class="friend-list-container">
-                        <CheckableUserListView :enable-pick="true"
-                                               :users="filterUsers"
-                                               :initial-checked-users="initialCheckedUsers"
-                                               :uncheckable-users="uncheckableUsers"
-                                               :show-category-label="showCategoryLabel && !filterQuery"
-                                               :padding-left="'20px'"
-                                               :virtual-list-style="{ 'max-height': '600px', 'overflow-y': 'auto' }"
-                                               enable-category-label-sticky/>
+                        <div v-show="expandContactSection" class="friend-list-container">
+                            <CheckableUserListView :enable-pick="true"
+                                                   :users="filterUsers"
+                                                   :initial-checked-users="initialCheckedUsers"
+                                                   :uncheckable-users="uncheckableUsers"
+                                                   :show-category-label="showCategoryLabel && !filterQuery"
+                                                   :padding-left="'20px'"
+                                                   :virtual-list-style="{ 'max-height': '600px', 'overflow-y': 'auto' }"
+                                                   enable-category-label-sticky/>
+                        </div>
                     </div>
                 </div>
             </template>
@@ -73,7 +65,7 @@
                         <button @click="onPickUser(user)" class="unpick-button">X</button>
                     </div>
                     <div class="flex-row flex-align-center">
-                        <p class="name single-line">{{ user._displayName }}</p>
+                        <p class="name single-line">{{ user._displayName || user.displayName }}</p>
                         <p v-if="isExternalDomainUser(user)" class="single-line" style="color: var(--text-warning); border-radius: 2px;  padding: 1px 2px; font-size: 9px">{{ domainName(user) }}</p>
                     </div>
                 </div>
@@ -99,6 +91,7 @@
 import store from "../../../store";
 import CheckableUserListView from "../user/CheckableUserListView.vue";
 import CheckableOrganizationTreeView from "./CheckableOrganizationTreeView.vue";
+import RobotPickEntry from "./RobotPickEntry.vue";
 import Config from "../../../config";
 import organizationServerApi from "../../../api/organizationServerApi";
 import UserInfo from "../../../wfc/model/userInfo";
@@ -148,37 +141,15 @@ export default {
         return {
             sharedPickState: store.state.pick,
             filterQuery: '',
-            organizationPathList: [],
-            expandOrganizationSection: false,
-            // 搜索开始前组织结构是否展开（清空搜索时恢复）
-            orgExpandedBeforeSearch: null,
             expandContactSection: true,
+            // 是否已经进到某个组织内部：组织内部不显示机器人入口
+            insideOrganization: false,
             defaultOrganizationPortraitUrl: Config.DEFAULT_DEPARTMENT_PORTRAIT_URL,
             orgServiceAvailable: organizationServerApi.isServiceAvailable,
         }
     },
-    watch: {
-        // 搜索时自动展开组织结构：添加群成员等场景进来时该分类是收起的，
-        // 不展开的话搜到的人被折叠在下面看不到；清空搜索后恢复成搜索前的展开状态
-        // （添加群成员这类原本就是收起的场景，清空后自动合上）
-        filterQuery(query) {
-            if (query && query.trim()) {
-                if (this.orgExpandedBeforeSearch === null) {
-                    this.orgExpandedBeforeSearch = this.expandOrganizationSection;
-                }
-                this.expandOrganizationSection = true;
-            } else if (this.orgExpandedBeforeSearch !== null) {
-                this.expandOrganizationSection = this.orgExpandedBeforeSearch;
-                this.orgExpandedBeforeSearch = null;
-            }
-        },
-    },
 
     methods: {
-        toggleOrganizationSection() {
-            this.expandOrganizationSection = !this.expandOrganizationSection;
-        },
-
         toggleContactSection() {
             this.expandContactSection = !this.expandContactSection;
         },
@@ -196,14 +167,6 @@ export default {
 
         isUserUncheckable(user) {
             return this.uncheckableUsers && this.uncheckableUsers.findIndex(u => u.uid === user.uid) >= 0;
-        },
-
-        onOrganizationPathUpdate(orgPathList) {
-            this.organizationPathList = orgPathList;
-        },
-
-        loadAndShowOrganization(org) {
-            this.$refs.checkableOrganizationTreeView.loadAndShowOrganization(org);
         },
 
         cancel() {
@@ -277,7 +240,7 @@ export default {
         }
     },
 
-    components: {CheckableOrganizationTreeView, CheckableUserListView},
+    components: {RobotPickEntry, CheckableOrganizationTreeView, CheckableUserListView},
 }
 </script>
 
@@ -290,28 +253,31 @@ export default {
 
 .contact-list-container {
     flex: 1;
+    min-width: 0;
     display: flex;
     flex-direction: column;
     justify-content: flex-start;
     background-color: var(--background-item-normal);
+    border-right: 1px solid var(--border-primary);
     overflow: hidden;
 }
 
 .contact-list-container .input-container {
     position: relative;
     display: flex;
+    align-items: center;
     width: 100%;
+    flex-shrink: 0;
 }
 
 .input-container input {
-    height: 25px;
-    margin: 16px;
+    height: 32px;
+    margin: 14px 16px;
     flex: 1;
-    border-radius: var(--radius-sm);
+    border-radius: var(--radius-md);
     border: 1px solid var(--border-tertiary);
     background-color: var(--background-primary);
-    padding-left: 20px;
-    padding-right: 20px;
+    padding: 0 28px 0 30px;
     text-align: left;
     outline: none;
     color: var(--text-primary);
@@ -333,18 +299,21 @@ export default {
 
 .input-container i {
     position: absolute;
-    top: 20px;
-    left: 20px;
+    top: 50%;
+    transform: translateY(-50%);
+    left: 26px;
     color: var(--text-secondary);
     font-size: var(--font-size-sm);
+    pointer-events: none;
 }
 
 .input-container .clear-btn {
     position: absolute;
-    top: 15px;
-    right: 28px;
-    height: 25px;
-    line-height: 25px;
+    top: 50%;
+    transform: translateY(-50%);
+    right: 24px;
+    height: 24px;
+    line-height: 24px;
     cursor: pointer;
     color: var(--text-secondary-strong);
     font-size: var(--font-size-lg);
@@ -363,15 +332,20 @@ export default {
 }
 
 .category-item-container {
+    position: sticky;
+    top: 0;
+    z-index: 3;
     height: 40px;
     display: flex;
     align-items: center;
-    margin-left: 16px;
+    padding-left: 16px;
     color: var(--text-primary);
     font-size: var(--font-size-base);
     border-top: 1px solid var(--border-tertiary);
     background-color: var(--background-secondary);
     transition: background var(--duration-fast);
+    cursor: pointer;
+    user-select: none;
 }
 
 .category-item {
@@ -413,52 +387,13 @@ export default {
     -webkit-transform: rotate(45deg);
 }
 
-
-.organization-section :deep(.organization-tree-container) {
-    height: auto;
-    max-height: none;
-    border-top-right-radius: 0;
-    border-bottom-right-radius: 0;
-}
-
-.pick-source-nav {
-    padding: 8px 0 0 20px;
-    width: 100%;
-    display: flex;
-    align-items: center;
-}
-
-.pick-source-nav ul {
-    display: flex;
-    flex-wrap: wrap;
-    list-style: none;
-    margin: 0;
-    padding: 0;
-}
-
-.pick-source-nav a {
-    text-decoration: none;
-    font-size: var(--font-size-base);
-}
-
-.pick-source-nav li:not(:last-child)::after {
-    display: inline-block;
-    margin: 0 8px;
-    color: var(--text-secondary-strong);
-    content: ">";
-}
-
-.pick-source-nav li:not(:last-child) a {
-    color: var(--accent-color);
-}
-
-.pick-source-nav li:last-child a {
-    color: var(--text-secondary-strong);
-    pointer-events: none;
-}
-
 .pick-category-container .friend-list-container {
     overflow: visible;
+}
+
+.pick-category-container :deep(.contact-item .label.sticky) {
+    top: 40px;
+    z-index: 2;
 }
 
 .contact-list-container > .friend-list-container {
@@ -469,13 +404,14 @@ export default {
 
 .checked-contact-list-container {
     flex: 1;
+    min-width: 0;
     display: flex;
     flex-direction: column;
     background-color: var(--background-primary);
 }
 
 .checked-contact-list-container header {
-    height: 55px;
+    height: 60px;
     display: flex;
     justify-content: space-between;
     align-items: center;
@@ -487,13 +423,13 @@ export default {
     font-size: var(--font-size-lg);
     font-weight: 500;
     color: var(--text-primary);
-    margin-left: 30px;
+    margin-left: 24px;
 }
 
 .checked-contact-list-container header span {
     font-size: var(--font-size-xs);
     color: var(--text-secondary);
-    margin-right: 20px;
+    margin-right: 24px;
 }
 
 
@@ -501,7 +437,7 @@ export default {
     height: 100%;
     flex: 1;
     display: flex;
-    padding: 0 30px;
+    padding: 12px 20px;
     flex-wrap: wrap;
     justify-content: flex-start;
     align-items: flex-start;
@@ -510,18 +446,19 @@ export default {
 }
 
 .checked-contact-list-container .content .picked-user-container {
-    width: 33%;
+    width: 25%;
+    box-sizing: border-box;
     display: flex;
     flex-direction: column;
     column-count: 1;
     justify-content: center;
     align-items: center;
-    padding: 4px 8px;
+    padding: 8px 4px;
 }
 
 .checked-contact-list-container .content .picked-user-container .name {
     text-align: center;
-    max-width: 80px;
+    max-width: 76px;
     font-size: var(--font-size-xs);
 }
 
@@ -555,6 +492,7 @@ export default {
     align-items: center;
     justify-content: center;
     line-height: 1;
+    cursor: pointer;
     transition: background var(--duration-fast), color var(--duration-fast);
 }
 
@@ -565,20 +503,26 @@ export default {
 }
 
 .checked-contact-list-container footer {
-    height: 55px;
+    height: 60px;
     display: flex;
     justify-content: flex-end;
     align-items: center;
-    margin-bottom: 8px;
+    padding: 0 24px;
+    gap: 12px;
+    border-top: 1px solid var(--border-primary);
+    flex-shrink: 0;
 }
 
 footer button {
-    padding: 5px 30px;
+    height: 32px;
+    min-width: 88px;
+    padding: 0 20px;
     border-radius: var(--radius-sm);
     border: 1px solid var(--border-primary);
     font-size: var(--font-size-sm);
     color: var(--text-primary);
     background: transparent;
+    cursor: pointer;
     transition: background var(--duration-fast), border-color var(--duration-fast), color var(--duration-fast);
 }
 
@@ -589,8 +533,6 @@ footer button.cancel:hover {
 footer button.confirm {
     background-color: var(--accent-color);
     border-color: var(--accent-color);
-    margin-left: 20px;
-    margin-right: 20px;
     color: var(--text-on-accent);
 }
 

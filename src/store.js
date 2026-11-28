@@ -25,6 +25,7 @@ import SearchType from "./wfc/model/searchType";
 import Config from "./config";
 import searchServerApi from "./api/searchServerApi";
 import {isHiddenSearchResultMessage} from "./ui/util/searchMessageFilter";
+import updateServerApi from "./api/updateServerApi";
 import {getItem, setItem} from "./ui/util/storageHelper";
 import watermark from "./ui/util/waterMark";
 import CompositeMessageContent from "./wfc/messages/compositeMessageContent";
@@ -54,6 +55,7 @@ import Long from "long";
 import StreamingTextGeneratedMessageContent from './wfc/messages/streamingTextGeneratedMessageContent'
 import StreamingTextGeneratingMessageContent from './wfc/messages/streamingTextGeneratingMessageContent'
 import StreamingTextCancelledMessageContent from './wfc/messages/streamingTextCancelledMessageContent'
+import organizationServerApi from './api/organizationServerApi'
 
 /**
  * 一些说明
@@ -69,6 +71,7 @@ const pinyinCache = new Map();
 // String.prototype.localeCompare 每次调用都要重新解析 locale 并构造排序规则，联系人上万时
 // 一次排序有十几万次比较，开销很可观。复用同一个 Collator，语义不变但快一个数量级
 const nameCollator = new Intl.Collator();
+
 function convertPinyinCached(name) {
     if (!name || typeof name !== 'string') {
         return { pinyin: '', firstLetters: '' };
@@ -91,6 +94,14 @@ function convertPinyinCached(name) {
 let conversationSearchSeq = 0;
 // 会话内搜索：一页结果被过滤规则清空时，最多自动往后续拉多少页
 const MAX_SEARCH_AUTO_FILL_ROUNDS = 5;
+
+// 会话名称搜索用的名称缓存：key 为 raw conversation 对象，见 store._getConversationDisplayNamesForSearch
+const conversationNameCache = new WeakMap();
+
+// 组织架构机器人缓存：按人存在 storageHelper 里，启动先恢复缓存，本次启动再向组织服务请求一次
+const ORG_ROBOTS_CACHE_PREFIX = 'organization-robots-';
+// 请求失败（组织结构服务还没登录好/网络抖动）后过一会儿再重试，避免每次展开入口都发请求
+const ORG_ROBOTS_RETRY_INTERVAL = 10 * 1000;
 
 /**
  * 判断是否为同一条消息。
@@ -169,12 +180,15 @@ let store = {
         this.state.misc.connectionStatus = wfc.getConnectionStatus();
         // 初始化时检查锁定状态
         this.state.misc.isLocked = wfc.isLocked();
+        // 子窗口在连接成功后才打开，收不到连接成功事件，初始化时先读取一次
+        this._loadImageThumbPara();
         this._addWfcListener(EventType.ConnectionStatusChanged, (status) => {
             console.log('store ConnectionStatusChanged', status, ConnectionStatus.desc(status));
             this.state.contact.isEnableMesh = wfc.isEnableMesh();
             this.state.misc.connectionStatus = status;
             this.state.misc.isCommercialServer = wfc.isCommercialServer();
             this.state.misc.isDisableSyncDraft = wfc.isDisableSyncDraft();
+            this._loadImageThumbPara();
             try {
                 if (status === ConnectionStatus.ConnectionStatusConnected) {
                     // 连接成功后检查锁定状态
@@ -208,7 +222,11 @@ let store = {
             this._deferLoadFriendRequest();
             let selfUid = this.state.contact.selfUserInfo ? this.state.contact.selfUserInfo.uid : wfc.getUserId();
             if (updatedUidSet.has(selfUid)) {
-            	this._loadSelfUserInfo();
+                this._loadSelfUserInfo();
+            }
+            let aiRobotIds = Config.getAiRobotIds();
+            if (aiRobotIds.some(id => updatedUidSet.has(id))) {
+                this._deferLoadAiRobotList();
             }
             // TODO 其他相关逻辑
         });
@@ -548,6 +566,11 @@ let store = {
                     }
                 })
 
+                // 主进程发起的检查更新，按当前网络选好更新地址后交回主进程
+                ipcRenderer.on(IPCEventType.REQUEST_CHECK_FOR_UPDATES, (event, manual) => {
+                    updateServerApi.checkForUpdates(manual);
+                });
+
                 ipcRenderer.on('floating-conversation-window-closed', (event, args) => {
                     let type = args.type;
                     let target = args.target;
@@ -600,6 +623,9 @@ let store = {
             this.state.misc.subWindowLoadDataOptions = subWindowLoadDataOptions ? subWindowLoadDataOptions : {};
 
             if (!isMainWindow && wfc.getConnectionStatus() === ConnectionStatus.ConnectionStatusConnected) {
+                // 子窗口收不到连接成功事件，这两项也先读一次（设置窗口要用）
+                this.state.misc.isCommercialServer = wfc.isCommercialServer();
+                this.state.misc.isDisableSyncDraft = wfc.isDisableSyncDraft();
                 // 根据 subWindowLoadDataOptions 配置去加载
                 this._loadDefaultData();
             }
@@ -607,6 +633,54 @@ let store = {
         }
         this.state.misc.isMainWindow = isMainWindow;
         window.__cw = currentWindow;
+        this._listenLocalSettingChanges();
+    },
+
+    /**
+     * PC 设置在独立窗口里改，改动只写进 localStorage。别的窗口靠 storage 事件（只发给其他窗口）同步过来，实时生效
+     */
+    _listenLocalSettingChanges() {
+        if (this._localSettingListener) {
+            return;
+        }
+        const userSettingKeys = ['notification', 'notificationDetail', 'closeWindowToExit', 'autoLogin', 'showSendButton', 'conversationListFilter'];
+        this._localSettingListener = (e) => {
+            let key = e.key;
+            if (!key || e.storageArea !== localStorage) {
+                return;
+            }
+            if (key === 'theme') {
+                this.state.misc.theme = e.newValue || 'system';
+                this.applyTheme();
+            } else if (key.startsWith(ORG_ROBOTS_CACHE_PREFIX)) {
+                // 主窗口请求完机器人写了缓存，子窗口（独立会话窗口等）跟着刷新
+                this.restoreOrganizationRobots(true);
+            } else if (key === 'fontScale') {
+                this.state.misc.fontScale = parseFloat(e.newValue) || 1;
+                this.applyFontScale();
+            } else if (key === 'minimizable') {
+                this.state.misc.enableMinimize = e.newValue === null || e.newValue === '1';
+                if (isElectron()) {
+                    currentWindow.minimizable = this.state.misc.enableMinimize;
+                }
+            } else {
+                // 键是 <userId>-<设置项>；先比设置项，子窗口里 getUserId 是同步 IPC，别的键不用去调
+                let index = key.lastIndexOf('-');
+                if (index > 0 && userSettingKeys.includes(key.substring(index + 1)) && key.substring(0, index) === wfc.getUserId()) {
+                    this._loadUserLocalSettings();
+                }
+            }
+        };
+        window.addEventListener('storage', this._localSettingListener);
+    },
+
+    _loadImageThumbPara() {
+        try {
+            this.state.misc.imageThumbPara = wfc.getImageThumbPara() || '';
+        } catch (e) {
+            // 协议栈不支持时按不支持处理，显示占位图
+            this.state.misc.imageThumbPara = '';
+        }
     },
 
     _loadDefaultData() {
@@ -616,9 +690,12 @@ let store = {
         (isMainWindow || loadOptions.loadChannelList) && this._loadChannelList();
         (isMainWindow || loadOptions.loadFriendList) && this._loadFriendList();
         (isMainWindow || loadOptions.loadFavContactList) && this._loadFavContactList();
-        isMainWindow && this._loadAiRobotList();
+        (isMainWindow || loadOptions.loadFriendList) && this._loadAiRobotList();
         (isMainWindow || loadOptions.loadFriendRequestList) && this._loadFriendRequest();
         (isMainWindow || loadOptions.loadDefaultConversationList) && this._loadDefaultConversationList();
+        // 组织架构机器人：先恢复上次启动的缓存，再由主窗口按本次启动向组织服务请求一次
+        this.restoreOrganizationRobots();
+        isMainWindow && this.loadOrganizationRobots();
         this._loadSelfUserInfo();
         this._loadUserLocalSettings();
         this.state.conversation.isMessageReceiptEnable = wfc.isReceiptEnabled() && wfc.isUserReceiptEnabled();
@@ -695,6 +772,10 @@ let store = {
         this._deferReload('favContactList', () => this._loadFavContactList());
     },
 
+    _deferLoadAiRobotList() {
+        this._deferReload('aiRobotList', () => this._loadAiRobotList());
+    },
+
     _deferLoadFavGroupList() {
         this._deferReload('favGroupList', () => this._loadFavGroupList());
     },
@@ -714,6 +795,31 @@ let store = {
         return message.messageId !== 0
             || message.messageContent.type === MessageContentType.Streaming_Text_Generating
             || message.messageContent.type === MessageContentType.Transcription;
+    },
+
+    /**
+     * 转发、分享时选会话要用最近会话列表，「创建新聊天」要用好友列表。
+     * 子窗口（媒体预览、独立会话窗口、消息搜索、聊天记录等）启动时按路由决定加载哪些数据，多数没加载这两样，
+     * 弹出选会话界面时是空的；这里在打开前按需补上，并记下来，之后重连时也一起刷新
+     */
+    ensureForwardPickData() {
+        if (this.state.misc.isMainWindow) {
+            return;
+        }
+        let loadOptions = this.state.misc.subWindowLoadDataOptions || {};
+        this.state.misc.subWindowLoadDataOptions = loadOptions;
+        if (!loadOptions.loadDefaultConversationList || this.state.conversation.conversationInfoList.length === 0) {
+            loadOptions.loadDefaultConversationList = true;
+            this._loadDefaultConversationList();
+        }
+        if (!loadOptions.loadFriendList || this.state.contact.friendList.length === 0) {
+            loadOptions.loadFriendList = true;
+            this._loadFriendList();
+        }
+        if (this.state.contact.aiRobotList.length === 0 && Config.getAiRobotIds().length > 0) {
+            this._loadAiRobotList();
+        }
+        this.restoreOrganizationRobots();
     },
 
     _loadDefaultConversationList() {
@@ -780,11 +886,11 @@ let store = {
             return a.top ? -1 : 1;
         }
         if (gt(a.timestamp, b.timestamp)) {
-                    return -1;
+            return -1;
         }
         if (lt(a.timestamp, b.timestamp)) {
-                    return 1;
-                }
+            return 1;
+        }
         // 时间相同（或时间戳非法无法比较）时返回 0，保持原有相对顺序，避免每次重载都判定成乱序而反复重排
         return 0;
     },
@@ -797,7 +903,7 @@ let store = {
         let raw = toRaw(this.state.conversation.conversationInfoList);
         if (!raw || raw.length < 2) {
             return;
-            }
+        }
         for (let i = 1; i < raw.length; i++) {
             if (this._compareConversationInfo(raw[i - 1], raw[i]) > 0) {
                 this.state.conversation.conversationInfoList = raw.slice().sort(this._compareConversationInfo);
@@ -907,7 +1013,8 @@ let store = {
         if (this.state.conversation.currentConversationInfo &&(!conversationInfo || !this.state.conversation.currentConversationInfo.conversation.equal(conversationInfo.conversation))) {
                 let conversation = this.state.conversation.currentConversationInfo.conversation;
 
-                if (wfc.isUserOnlineStateEnabled() && ((conversation.type === ConversationType.Single || conversation.type === ConversationType.SecretChat) && !wfc.isMyFriend(conversation.target))) {
+                if (wfc.isUserOnlineStateEnabled() && (conversation.type === ConversationType.Group
+                    || ((conversation.type === ConversationType.Single || conversation.type === ConversationType.SecretChat) && !wfc.isMyFriend(conversation.target)))) {
                     wfc.unwatchOnlineState(conversation.type, [conversation.target]);
                 }
                 if (conversation.type === ConversationType.Channel) {
@@ -934,7 +1041,8 @@ let store = {
         let conversation = conversationInfo.conversation;
         // 会话列表加载时不再解析 target，进入会话时（本来就要展示）确保已解析
         this.ensureConversationTarget(conversation);
-        if (wfc.isUserOnlineStateEnabled() && ((conversation.type === ConversationType.Single || conversation.type === ConversationType.SecretChat) && !wfc.isMyFriend(conversation.target))) {
+        if (wfc.isUserOnlineStateEnabled() && (conversation.type === ConversationType.Group
+            || ((conversation.type === ConversationType.Single || conversation.type === ConversationType.SecretChat) && !wfc.isMyFriend(conversation.target)))) {
             wfc.watchOnlineState(conversation.type, [conversation.target], 1000, (states) => {
                 states.forEach((e => {
                     this.state.misc.userOnlineStateMap.set(e.userId, e);
@@ -1172,6 +1280,7 @@ let store = {
     },
 
     /**
+
      *
      * @param message
      * @param {Boolean} continuous  true，预览周围的媒体消息；false，只预览第一个参数传入的那条媒体消息
@@ -1454,6 +1563,23 @@ let store = {
             setTimeout(() => callback && callback(msgs), 200)
         }, err => {
             console.error('getMessageV2 error', err)
+            callback && callback([]);
+        });
+    },
+
+    /**
+     * 获取会话中某个用户发送的消息
+     * @param {Conversation} conversation 会话
+     * @param {string} userId 发送者
+     * @param {number} fromIndex messageId，0 表示从最新的消息开始
+     * @param {boolean} before true，获取更旧的消息；false，获取更新的消息
+     * @param {function (Message[]) } callback 消息列表会回调
+     */
+    getUserMessages(conversation, userId, fromIndex = 0, before = true, callback) {
+        wfc.getUserMessagesV2(userId, conversation, fromIndex, before, 20, msgs => {
+            callback && callback(msgs.map(m => this._patchMessage(m, 0)));
+        }, err => {
+            console.error('getUserMessagesV2 error', err);
             callback && callback([]);
         });
     },
@@ -1768,6 +1894,7 @@ let store = {
         this._resolveConversationTarget(info.conversation, userInfoMap, groupInfoMap);
         return this._patchConversationInfoLight(info, patchLastMessage, userInfoMap);
     },
+
     addDownloadingMessage(messageUid) {
         this.state.conversation.downloadingMessages.push({
             messageUid: messageUid,
@@ -1840,6 +1967,15 @@ let store = {
             return userOnlineState.desc();
         }
         return '';
+    },
+
+    /** 是否有任一客户端在线（state===0），用于联系人列表的在线绿点 */
+    isUserOnline(userId) {
+        let userOnlineState = this.state.misc.userOnlineStateMap.get(userId);
+        if (!userOnlineState || !userOnlineState.clientStates) {
+            return false;
+        }
+        return userOnlineState.clientStates.some(s => s.state === 0);
     },
 
     _patchCurrentConversationOnlineStatus() {
@@ -1942,8 +2078,9 @@ let store = {
     },
 
     _loadAiRobotList() {
-        if (Config.AI_ROBOT) {
-            let aiUserInfos = this.getUserInfos([Config.AI_ROBOT], '');
+        let aiRobotIds = Config.getAiRobotIds();
+        if (aiRobotIds.length > 0) {
+            let aiUserInfos = this.getUserInfos(aiRobotIds, '');
             aiUserInfos.forEach(u => {
                 u._category = 'AI 助手';
             });
@@ -1957,7 +2094,119 @@ let store = {
         this._loadFavGroupList();
     },
 
+    _orgRobotsCacheKey() {
+        let userId = wfc.getUserId();
+        return userId ? ORG_ROBOTS_CACHE_PREFIX + userId : '';
+    },
+
+    /**
+     * 组织架构机器人：先把上次缓存的恢复出来。组织结构服务的登录比 IM 慢，缓存能让入口在
+     * 请求回来之前就显示（对齐 iOS WFCUOrganizationCache 启动恢复 robots 的行为）
+     * @param {boolean} force 别的窗口更新缓存后强制再读一次
+     */
+    restoreOrganizationRobots(force = false) {
+        let key = this._orgRobotsCacheKey();
+        if (!key || (!force && this._orgRobotsRestoredKey === key)) {
+            return;
+        }
+        this._orgRobotsRestoredKey = key;
+        let robots;
+        try {
+            robots = JSON.parse(getItem(key) || 'null');
+        } catch (e) {
+            console.error('parse organization robots cache error', e);
+            return;
+        }
+        if (Array.isArray(robots) && robots.length > 0) {
+            this.state.contact.organizationRobots = robots
+                .filter(r => r && r.robotId)
+                .map(r => organizationServerApi.robotToUserInfo(r));
+        }
+    },
+
+    /**
+     * 登录 / 取到根组织后按根公司请求组织架构机器人，合并去重、缓存并刷新 UI。
+     * 联系人、选人、转发等多个入口同时进来时共用同一个请求，本次启动只请求一次
+     */
+    loadOrganizationRobots() {
+        this.restoreOrganizationRobots();
+        if (this._orgRobotsPromise) {
+            return this._orgRobotsPromise;
+        }
+        if (this._orgRobotsLoaded || Date.now() < (this._orgRobotsRetryAt || 0)) {
+            return Promise.resolve(this.state.contact.organizationRobots);
+        }
+        this._orgRobotsPromise = this._requestOrganizationRobots()
+            .catch(e => {
+                console.error('load organization robots failed', e);
+                this._orgRobotsRetryAt = Date.now() + ORG_ROBOTS_RETRY_INTERVAL;
+                return this.state.contact.organizationRobots;
+            })
+            .finally(() => {
+                this._orgRobotsPromise = null;
+            });
+        return this._orgRobotsPromise;
+    },
+
+    async _requestOrganizationRobots() {
+        // 请求过程中可能退出登录 / 换账号，回来时按发起时的账号判断，别把结果写给别人
+        let requestUserId = wfc.getUserId();
+        let rootOrganizations;
+        try {
+            rootOrganizations = await organizationServerApi.getRootOrganization();
+        } catch (e) {
+            // 组织结构服务的登录是 IM 登录成功后异步发起的，此时可能还没有 token，补一次登录再取
+            await organizationServerApi.login();
+            rootOrganizations = await organizationServerApi.getRootOrganization();
+        }
+        let companyIds = [...new Set((rootOrganizations || [])
+            .filter(o => o && o.id > 0)
+            .map(o => o.id))];
+        if (companyIds.length === 0) {
+            this._orgRobotsLoaded = true;
+            return this.state.contact.organizationRobots;
+        }
+        let results = await Promise.all(companyIds.map(companyId => organizationServerApi
+            .getCompanyRobots(companyId)
+            .catch(e => {
+                console.error('get company robots failed', companyId, e);
+                return null;
+            })));
+        // 全部公司都失败时保留缓存，避免网络抖动把机器人分组清空（对齐 iOS）
+        if (results.every(robots => robots === null)) {
+            this._orgRobotsRetryAt = Date.now() + ORG_ROBOTS_RETRY_INTERVAL;
+            return this.state.contact.organizationRobots;
+        }
+        let robotIds = new Set();
+        let robots = [];
+        // 按根公司顺序合并，同一机器人在多个公司重复时只显示一次
+        results.forEach((list, index) => {
+            (list || []).forEach(robot => {
+                if (!robot || !robot.robotId || robotIds.has(robot.robotId)) {
+                    return;
+                }
+                robotIds.add(robot.robotId);
+                robots.push({...robot, companyId: robot.companyId || companyIds[index]});
+            });
+        });
+        // 按 sort 升序；sort 相同的保持接口 / 公司的先后顺序
+        robots.sort((a, b) => (Number(a.sort) || 0) - (Number(b.sort) || 0));
+
+        if (wfc.getUserId() !== requestUserId) {
+            return this.state.contact.organizationRobots;
+        }
+        let cacheKey = this._orgRobotsCacheKey();
+        if (cacheKey) {
+            setItem(cacheKey, JSON.stringify(robots));
+        }
+        this.state.contact.organizationRobots = robots.map(r => organizationServerApi.robotToUserInfo(r));
+        this._orgRobotsLoaded = true;
+        this._orgRobotsRetryAt = 0;
+        return this.state.contact.organizationRobots;
+    },
+
     setCurrentFriendRequest(friendRequest) {
+        this.state.contact.currentOrganizationRobots = false;
         this.state.contact.currentFriendRequest = friendRequest;
         this.state.contact.currentFriend = null;
         this.state.contact.currentOrganization = null;
@@ -1968,6 +2217,7 @@ let store = {
     },
 
     setCurrentFriend(friend) {
+        this.state.contact.currentOrganizationRobots = false;
         this.state.contact.currentFriendRequest = null;
         this.state.contact.currentFriend = friend;
         this.state.contact.currentOrganization = null;
@@ -1978,6 +2228,7 @@ let store = {
     },
 
     setCurrentGroup(group) {
+        this.state.contact.currentOrganizationRobots = false;
         this.state.contact.currentFriendRequest = null;
         this.state.contact.currentFriend = null;
         this.state.contact.currentOrganization = null;
@@ -1988,6 +2239,7 @@ let store = {
     },
 
     setCurrentChannel(channel) {
+        this.state.contact.currentOrganizationRobots = false;
         this.state.contact.currentFriendRequest = null;
         this.state.contact.currentFriend = null;
         this.state.contact.currentOrganization = null;
@@ -1998,6 +2250,7 @@ let store = {
     },
 
     setCurrentOrganization(organization) {
+        this.state.contact.currentOrganizationRobots = false;
         this.state.contact.currentFriendRequest = null;
         this.state.contact.currentFriend = null;
         this.state.contact.currentGroup = null;
@@ -2008,6 +2261,7 @@ let store = {
     },
 
     setCurrentExternalDomain(domainInfo) {
+        this.state.contact.currentOrganizationRobots = false;
         this.state.contact.currentFriendRequest = null;
         this.state.contact.currentFriend = null;
         this.state.contact.currentGroup = null;
@@ -2017,7 +2271,22 @@ let store = {
         this.state.contact.currentExternalDomain = domainInfo;
     },
 
+    /**
+     * 联系人页第三栏显示组织架构机器人列表（与组织树互斥）
+     */
+    setCurrentOrganizationRobots() {
+        this.state.contact.currentFriendRequest = null;
+        this.state.contact.currentFriend = null;
+        this.state.contact.currentGroup = null;
+        this.state.contact.currentChannel = null;
+        this.state.contact.currentChatroom = null;
+        this.state.contact.currentOrganization = null;
+        this.state.contact.currentExternalDomain = null;
+        this.state.contact.currentOrganizationRobots = true;
+    },
+
     setCurrentChatroom(chatroom) {
+        this.state.contact.currentOrganizationRobots = false;
         this.state.contact.currentFriendRequest = null;
         this.state.contact.currentFriend = null;
         this.state.contact.currentGroup = null;
@@ -2180,13 +2449,10 @@ let store = {
     searchConversationMessageContext(conversation, anchorMid, options = {}) {
         return searchServerApi.getMessageContext(conversation, anchorMid, options);
     },
-
     searchUser(query, domainId = '') {
-        console.log('search user', query)
         wfc.searchUserEx(domainId, query, SearchType.General, 0, ((keyword, userInfos) => {
-            console.log('search user result', query, userInfos)
             if (this.state.search.query === keyword) {
-                this.state.search.userSearchResult = userInfos.filter(u => !wfc.isMyFriend(u.uid));
+                this.state.search.userSearchResult = userInfos;
             }
         }), (err) => {
             console.log('search user error', query, err)
@@ -2215,7 +2481,7 @@ let store = {
     // TODO 到底是什么匹配了
     filterContact(query) {
         let result = this.state.contact.friendList.filter(u => {
-            return u.displayName.indexOf(query) > -1 || u._displayName.indexOf(query) > -1 || u._firstLetters.indexOf(query.toLowerCase()) > -1 || u._pinyin.indexOf(query.toLowerCase()) > -1
+            return u.displayName.indexOf(query) > -1 || u._displayName.indexOf(query) > -1 || u._firstLetters.indexOf(query.toLowerCase()) > -1 || u._pinyin.indexOf(query.toLowerCase()) > -1 || (u.mobile && u.mobile.indexOf(query) > -1)
         });
 
         console.log('friend searchResult', result)
@@ -2241,11 +2507,24 @@ let store = {
         if (!users || !filter || !filter.trim()) {
             return users;
         }
+        let lowerFilter = filter.toLowerCase();
         let queryPinyin = convertPinyinCached(filter).pinyin;
+        let seenUids = new Set();
         let result = users.filter(u => {
-            return u.displayName.indexOf(filter) > -1 || u._displayName.indexOf(filter) > -1 || u._displayName.indexOf(queryPinyin) > -1
-                || u._pinyin.indexOf(filter) > -1 || u._pinyin.indexOf(queryPinyin) > -1
-                || u._firstLetters.indexOf(filter) > -1 || u._firstLetters.indexOf(queryPinyin) > -1
+            if (seenUids.has(u.uid)) {
+                return false;
+            }
+            let matched = (u.displayName && u.displayName.toLowerCase().indexOf(lowerFilter) > -1)
+                || (u._displayName && u._displayName.toLowerCase().indexOf(lowerFilter) > -1)
+                || (u._displayName && u._displayName.indexOf(queryPinyin) > -1)
+                || (u._pinyin && u._pinyin.indexOf(lowerFilter) > -1)
+                || (u._pinyin && u._pinyin.indexOf(queryPinyin) > -1)
+                || (u._firstLetters && u._firstLetters.indexOf(lowerFilter) > -1)
+                || (u._firstLetters && u._firstLetters.indexOf(queryPinyin) > -1);
+            if (matched) {
+                seenUids.add(u.uid);
+            }
+            return matched;
         });
         return result;
     },
@@ -2267,14 +2546,69 @@ let store = {
 
     filterConversation(query) {
         let lowerQuery = query.toLowerCase();
-        return this.state.conversation.conversationInfoList.filter(info => {
-            let target = this.ensureConversationTarget(info.conversation);
-            if (!target || !target._displayName) return false;
-            let targetPinyin = convertPinyinCached(target._displayName);
-            return target._displayName.indexOf(query) > -1
-                || targetPinyin.pinyin.indexOf(lowerQuery) > -1
-                || targetPinyin.firstLetters.indexOf(lowerQuery) > -1;
+        let conversationInfoList = this.state.conversation.conversationInfoList;
+        let names = this._getConversationDisplayNamesForSearch(toRaw(conversationInfoList));
+        return conversationInfoList.filter((info, index) => {
+            let name = names[index];
+            if (!name) return false;
+            let namePinyin = convertPinyinCached(name);
+            return name.indexOf(query) > -1
+                || namePinyin.pinyin.indexOf(lowerQuery) > -1
+                || namePinyin.firstLetters.indexOf(lowerQuery) > -1;
         });
+    },
+
+    // 搜索要匹配全部会话的名称，但不能对每个会话调用 ensureConversationTarget：那会逐个走 getUserInfo/getGroupInfo/isFavGroup
+    // 同步 IPC，没有头像的群还要生成默认头像（再多 getGroupMemberIds/getUserInfos 两次同步 IPC），会话上千时直接卡死。
+    // 这里只取名称：已解析过 target 的直接用；单聊、群聊按类型各批量查询一次；结果按 conversation 对象缓存，
+    // 会话重新加载时 conversation 是新对象，缓存随之失效（与 conversation._target 的生命周期一致）。
+    // 头像等完整 target 仍由搜索结果展示时按需 ensureConversationTarget。
+    _getConversationDisplayNamesForSearch(rawConversationInfoList) {
+        let names = new Array(rawConversationInfoList.length);
+        let pendingSingles = [];
+        let pendingGroups = [];
+        rawConversationInfoList.forEach((info, index) => {
+            let conversation = toRaw(info.conversation);
+            if (conversation._target) {
+                names[index] = conversation._target._displayName;
+                return;
+            }
+            let cachedName = conversationNameCache.get(conversation);
+            if (cachedName !== undefined) {
+                names[index] = cachedName;
+                return;
+            }
+            if (conversation.type === ConversationType.Single) {
+                pendingSingles.push(index);
+            } else if (conversation.type === ConversationType.Group) {
+                pendingGroups.push(index);
+            } else {
+                // 频道、密聊等会话数量很少，沿用逐个解析
+                let target = this.ensureConversationTarget(info.conversation);
+                names[index] = target ? target._displayName : undefined;
+            }
+        });
+
+        let fillNames = (pendingIndexes, infos, idOf, nameOf) => {
+            if (pendingIndexes.length === 0) {
+                return;
+            }
+            let ids = [...new Set(pendingIndexes.map(index => rawConversationInfoList[index].conversation.target))];
+            let nameMap = new Map();
+            infos(ids).forEach(i => nameMap.set(idOf(i), nameOf(i)));
+            pendingIndexes.forEach(index => {
+                let conversation = toRaw(rawConversationInfoList[index].conversation);
+                let name = nameMap.get(conversation.target);
+                // 查不到名称的不缓存，下次搜索重新查
+                if (name) {
+                    conversationNameCache.set(conversation, name);
+                    names[index] = name;
+                }
+            });
+        };
+        fillNames(pendingSingles, ids => wfc.getUserInfos(ids, ''), u => u.uid, u => wfc.getUserDisplayNameEx(u));
+        fillNames(pendingGroups, ids => wfc.getGroupInfos(ids, false), g => g.target, g => g.remark ? g.remark : g.name);
+        return names;
     },
 
     filterGroupConversation(query) {
@@ -2297,6 +2631,11 @@ let store = {
 
     searchMessageInTypes(conversation, contentTypes, query, offset) {
         let msgs = wfc.searchMessageByTypes(conversation, query, contentTypes, true, 20, offset)
+        return msgs.map(m => this._patchMessage(m, 0));
+    },
+
+    searchMessageInTypesAndTimes(conversation, contentTypes, query, startTime, endTime, offset) {
+        let msgs = wfc.searchMessageByTypesAndTimes(conversation, query, contentTypes, startTime, endTime, true, 20, offset)
         return msgs.map(m => this._patchMessage(m, 0));
     },
 
@@ -2849,6 +3188,11 @@ let store = {
         this.state.search._reset();
         this.state.pick._reset();
         this.state.misc._reset();
+        // 退出登录后下次登录要重新恢复缓存、重新请求一次机器人
+        this._orgRobotsLoaded = false;
+        this._orgRobotsRestoredKey = '';
+        this._orgRobotsRetryAt = 0;
+        this._orgRobotsPromise = null;
     },
 
     destroy() {

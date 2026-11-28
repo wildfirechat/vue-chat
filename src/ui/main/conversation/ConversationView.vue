@@ -13,7 +13,7 @@
         <div v-else class="conversation-container">
             <header>
                 <div class="title-container">
-                    <div>
+                    <div class="title-text-container">
                         <h1 ref="titleEl" class="single-line" @click.stop="toggleConversationInfo">{{ conversationTitle }}</h1>
                         <p class="single-line user-online-status" @click="clickConversationDesc">{{ targetUserOnlineStateDesc }}</p>
                         <p v-if="isExternalDomainSingleConversation" class="single-line domain-desc">{{ domainName }}</p>
@@ -209,6 +209,8 @@ import ChannelConversationInfoView from "./ChannelConversationInfoView";
 import FriendRequestView from "../contact/FriendRequestView";
 import {currentWindow, ipcRenderer} from "../../../platform";
 import appServerApi from "../../../api/appServerApi";
+import organizationServerApi from "../../../api/organizationServerApi";
+import asrServerApi from "../../../api/asrServerApi";
 import Config from "../../../config";
 import IPCEventType from "../../../ipcEventType";
 import {imageThumbnail} from "../../util/imageUtil";
@@ -286,7 +288,17 @@ export default {
             resizeRafId: 0,
             pendingPointerY: 0,
             lastMessageListHeight: 0,
+            // 单聊对方是否和我同组织，sameOrgCheckedTarget 为已查过的对方 id
+            sameOrgCheckedTarget: '',
+            isSameOrgWithTarget: false,
         };
+    },
+
+    watch: {
+        singleChatTarget: {
+            handler: 'checkSameOrgWithTarget',
+            immediate: true,
+        },
     },
 
     provide() {
@@ -435,8 +447,24 @@ export default {
             currentWindow.setAlwaysOnTop(this.isWindowAlwaysTop)
         },
 
+        async checkSameOrgWithTarget(target) {
+            this.sameOrgCheckedTarget = '';
+            this.isSameOrgWithTarget = false;
+            if (!target) {
+                return;
+            }
+            const same = await organizationServerApi.isSameOrganization(target);
+            if (target === this.singleChatTarget) {
+                this.isSameOrgWithTarget = same;
+                this.sameOrgCheckedTarget = target;
+            }
+        },
+        // 和资料卡「添加好友」按钮同一判断：不是好友，且查过不是同组织同事
+        shouldShowAddFriendHint(target) {
+            return !wfc.isMyFriend(target) && this.sameOrgCheckedTarget === target && !this.isSameOrgWithTarget;
+        },
         clickConversationDesc() {
-            if (this.conversationInfo.conversation.type === ConversationType.Single && !wfc.isMyFriend(this.conversationInfo.conversation.target)) {
+            if (this.singleChatTarget && this.shouldShowAddFriendHint(this.singleChatTarget)) {
                 this.$modal.show(
                     FriendRequestView,
                     {
@@ -801,50 +829,17 @@ export default {
             audioMessage._speechToTextInProgress = true;
             this.scrollToMessageItemView(message)
             try {
-                const res = await fetch(Config.getAsrServer(), {
-                    method: "POST",
-                    body: JSON.stringify({
-                        url: audioMessage.remotePath,
-                        noReuse: false,
-                        noLlm: false,
-                    }),
-                    headers: {
-                        "Content-Type": "application/json",
-                        "Accept": "*/*",
-                    },
+                await asrServerApi.recognize(audioMessage.remotePath, text => {
+                    audioMessage._speechText = text;
+                    this.$nextTick(() => {
+                        this.scrollToMessageItemView(message)
+                    })
                 });
-
-                if (!res.ok) {
-                    console.error('语音转文字失败:', res.ok);
-                    audioMessage._speechText = '转换失败';
-                    audioMessage._speechToTextInProgress = false;
-                }
-
-                const reader = res.body.getReader();
-                const decoder = new TextDecoder();
-                let result = "";
-
-                while (true) {
-                    const {value, done} = await reader.read();
-                    if (done) break;
-
-                    let text = decoder.decode(value, {stream: true});
-                    text = text.replace(/\r\n|\n|\r/g, '');
-                    if (text) {
-                        result += text.replaceAll('data:', '')
-                        console.log('speech2text', text, text.replaceAll('data:', ''));
-                        audioMessage._speechText = result;
-                        this.$nextTick(() => {
-                            this.scrollToMessageItemView(message)
-                        })
-                    }
-                }
-                audioMessage._speechToTextInProgress = false;
             } catch (error) {
                 console.error('语音转文字失败:', error);
                 audioMessage._speechText = '转换失败';
-                audioMessage._speechToTextInProgress = false;
             }
+            audioMessage._speechToTextInProgress = false;
         },
 
         scrollToMessageItemView(message) {
@@ -1170,10 +1165,20 @@ export default {
             }
             return '';
         },
+        singleChatTarget() {
+            let info = this.sharedConversationState.currentConversationInfo;
+            if (info && info.conversation.type === ConversationType.Single
+                && info.conversation.target !== Config.FILE_HELPER_ID
+                && info.conversation._target
+                && info.conversation._target.type === 0) {
+                return info.conversation.target;
+            }
+            return '';
+        },
         targetUserOnlineStateDesc() {
             let info = this.sharedConversationState.currentConversationInfo;
             if (info.conversation.type === ConversationType.Single && info.conversation.target !== Config.FILE_HELPER_ID) {
-                if (!wfc.isMyFriend(info.conversation.target)) {
+                if (this.shouldShowAddFriendHint(info.conversation.target)) {
                     return '你们还不是好友，点击添加好友';
                 }
                 if (info.conversation._target.type === 0) {
@@ -1320,6 +1325,12 @@ export default {
 }
 
 
+/* 标题、副标题（频道描述等）过长时省略，不能把标题栏撑宽：否则整个会话界面跟着变宽，右上角按钮被挤出窗口 */
+.title-text-container {
+    flex: 1;
+    min-width: 0;
+}
+
 .title-container h1 {
     font-size: var(--font-size-lg);
     word-wrap: break-word;
@@ -1360,6 +1371,7 @@ export default {
 
 .conversation-action-container {
     display: flex;
+    flex-shrink: 0;
     margin: 0 8px;
 }
 
@@ -1566,4 +1578,3 @@ i.active {
     color: var(--accent-color-active);
 }
 </style>
-

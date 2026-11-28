@@ -36,6 +36,7 @@
     align-items: flex-end;
 }
 
+/* Composite flex shortcuts */
 .flex-center {
     display: flex;
     justify-content: center;
@@ -63,6 +64,7 @@
 .flex-wrap {
     flex-wrap: wrap;
 }
+
 .relative {
     position: relative;
 }

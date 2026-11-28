@@ -19,12 +19,6 @@ import ConferencePortalPage from "./ui/voip/conference/ConferencePortalPage";
 import MessagePage from "./ui/main/MessagePage.vue";
 import MultimediaPreviewPage from "./ui/main/MultimediaPreviewPage.vue";
 import AI from "./ui/main/AI.vue";
-import CollectionCreate from "./ui/collection/CollectionCreate.vue";
-import CollectionDetail from "./ui/collection/CollectionDetail.vue";
-import PollHome from "./ui/poll/PollHome.vue";
-import PollCreate from "./ui/poll/PollCreate.vue";
-import PollList from "./ui/poll/PollList.vue";
-import PollDetail from "./ui/poll/PollDetail.vue";
 
 const routers = [
     {
@@ -118,6 +112,12 @@ const routers = [
         component: MessageHistoryPage,
     },
     {
+        // PC 设置独立窗口（侧栏「更多」→ 设置）；网页版仍是主界面里的 /home/setting
+        name: 'setting-window',
+        path: '/setting',
+        component: SettingPage,
+    },
+    {
         name: 'conversation-message-history',
         path: '/conversation-message-history',
         component: ConversationMessageHistoryPage,
@@ -137,35 +137,5 @@ const routers = [
         path: '/message-context',
         component: MessageContextPage,
     },
-    {
-        name: 'collection-create',
-        path: '/collection/create',
-        component: CollectionCreate,
-    },
-    {
-        name: 'collection-detail',
-        path: '/collection/detail',
-        component: CollectionDetail,
-    },
-    {
-        name: 'poll-home',
-        path: '/poll',
-        component: PollHome,
-    },
-    {
-        name: 'poll-create',
-        path: '/poll/create',
-        component: PollCreate,
-    },
-    {
-        name: 'poll-list',
-        path: '/poll/list',
-        component: PollList,
-    },
-    {
-        name: 'poll-detail',
-        path: '/poll/detail',
-        component: PollDetail,
-    }
 ]
 export default routers

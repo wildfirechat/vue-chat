@@ -14,6 +14,7 @@
     --home-menu-padding-top: 60px;
     --composite-message-page-width: 100%;
     --composite-message-page-height: 100%;
+    /* 会话/联系人/收藏等页面左侧列表分栏宽度，可由分隔条拖拽调整 */
     --list-panel-width: 261px;
     --default-portrait-border-radius: var(--radius-md);
 
@@ -23,11 +24,11 @@
     --radius-lg:     12px;  /* 弹出层、浮动面板 */
     --radius-circle: 50%;
 
-    /* --- Font Size Scale --- */
-    /* 12: 角标/时间戳/图标标签 */
+    /* --- Font Scale (字体缩放，参考微信PC端) --- */
+    /* 由 store.applyFontScale() 在 documentElement 上动态覆盖，取值范围 0.85 ~ 1.45 */
     --font-scale: 1;
-    /* 13: 次要信息（会话摘要、辅助说明） */
-    /* 14: 正文（主要 UI 文字） */
+
+    /* --- Layout Scale（非文字元素随字号放大的“封顶比例”） --- */
     /* 文字本身由 --font-scale 自由缩放；但图标/头像/固定高度若 1:1 跟随会被超大字号撑爆，
        故统一封顶：
          · --layout-scale-cap (≤1.2)：图标 / 头像 / 徽标 / 固定高度 / 间距等固定尺寸
@@ -36,9 +37,9 @@
        注意：min() 在放大时取较小值封顶；缩小（<1）时不受影响，与字号同步缩小。 */
     --layout-scale-cap: min(var(--font-scale), 1.2);
     --layout-scale-row: min(var(--font-scale), 1.2);
-    /* 16: 强调/小标题（区块标题、字段 label） */
-    /* 20: 页面/弹窗标题 */
-    /* 24: 展示级大标题（登录页、空状态） */
+
+    /* --- Font Size Scale --- */
+    /* 所有字号统一乘以 --font-scale，调节字体大小时整体缩放 */
     --font-size-xxs:   calc(11px * var(--font-scale));
     /* 12: 角标/时间戳/图标标签 */
     --font-size-xs:   calc(12px * var(--font-scale));
@@ -94,10 +95,15 @@
     height: 6px;
 }
 
+/* 滚动条平时隐藏，鼠标移到可滚动区域上才显示（参考微信） */
 ::-webkit-scrollbar-thumb {
-    background-color: var(--scrollbar-thumb);
+    background-color: transparent;
     border-radius: var(--radius-sm);
     -webkit-appearance: none;
+}
+
+:hover::-webkit-scrollbar-thumb {
+    background-color: var(--scrollbar-thumb);
 }
 
 ::-webkit-scrollbar-thumb:hover,
@@ -120,6 +126,10 @@
 /*electron 28+ / chrome 121+ 时生效*/
 * {
     scrollbar-width: thin;
+    scrollbar-color: transparent transparent;
+}
+
+:hover {
     scrollbar-color: var(--scrollbar-thumb) transparent;
 }
 
@@ -161,7 +171,7 @@ input::placeholder, textarea::placeholder {
     color: var(--text-placeholder);
 }
 
-/* --- Global Button Styling --- */
+/* --- Global Circular Checkbox --- */
 input[type="checkbox"]:not([role="switch"]) {
     appearance: none;
     -webkit-appearance: none;
@@ -197,6 +207,8 @@ input[type="checkbox"]:not([role="switch"]):checked::after {
 input[type="checkbox"]:not([role="switch"]):disabled {
     opacity: 0.35;
 }
+
+/* --- Global Button Styling --- */
 button {
     appearance: none;
     display: inline-flex;
@@ -524,4 +536,19 @@ img.emoji {
 
 .input-wrapper:has(input:not(:disabled)):hover .edit-icon {
     opacity: 1;
+}
+
+/* 头像加载中的占位色跟随明暗主题（对齐 wf-enterprise-chat 8731b0dd） */
+img.avatar,
+img.portrait,
+img.account-avatar,
+img.group-avatar {
+    background-color: var(--background-item-placeholder);
+}
+
+/* 列表行尾箭头统一样式（对齐 wf-enterprise-chat 49bfbfa9） */
+.row-chevron {
+    flex-shrink: 0;
+    font-size: var(--font-size-lg);
+    color: var(--text-tertiary);
 }

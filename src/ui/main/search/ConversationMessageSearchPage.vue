@@ -144,16 +144,33 @@
                 <div v-for="group in groupedItems" :key="group.label" class="result-group">
                     <div class="group-header">{{ group.label }}</div>
                     <ul class="result-list">
-                        <li v-for="item in group.items" :key="item.messageId" class="result-item" @click="locate(item)">
+                        <li v-for="item in group.items" :key="item.messageId" class="result-item"
+                            @click="onItemClick(item)"
+                            @contextmenu.prevent="onItemContextMenu($event, item)">
                             <img class="avatar" :src="portraitOf(item.sender)" @error="onAvatarError"/>
                             <div class="item-main">
                                 <div class="item-header">
                                     <span class="sender-name single-line">{{ nameOf(item.sender) }}</span>
                                     <span class="item-time">{{ formatTime(item.timestamp) }}</span>
                                 </div>
-                                <p class="item-digest" v-html="renderDigest(item.digest) || '[无摘要]'"></p>
+                                <!-- 位置：缩略图和地址一起给，光看文字看不出位置在哪（对齐 wf-enterprise-chat f2ba9cf5） -->
+                                <div v-if="mediaOf(item) && mediaOf(item).kind === 'location'" class="item-location">
+                                    <img v-if="mediaOf(item).src" :src="mediaOf(item).src" alt="" @error="onMediaError"/>
+                                    <span class="single-line">{{ mediaOf(item).title || '位置' }}</span>
+                                </div>
+                                <div v-else-if="mediaOf(item)" class="item-media">
+                                    <StickerView v-if="mediaOf(item).kind === 'sticker'"
+                                                 :src="mediaOf(item).src"
+                                                 :width="64"
+                                                 :height="64"/>
+                                    <template v-else>
+                                        <img :src="mediaOf(item).src" alt="" @error="onMediaError"/>
+                                        <i v-if="mediaOf(item).kind === 'video'" class="icon-ion-play media-play"></i>
+                                    </template>
+                                </div>
+                                <p v-else class="item-digest" v-html="renderDigest(item.digest) || '[无摘要]'"></p>
                                 <div class="item-footer">
-                                    <span v-if="typeTagOf(item)" class="media-tag">{{ typeTagOf(item) }}</span>
+                                    <span v-if="typeTagOf(item) && !mediaOf(item)" class="media-tag">{{ typeTagOf(item) }}</span>
                                     <span class="locate-hint">查看上下文<i class="icon-ion-ios-arrow-right"></i></span>
                                 </div>
                             </div>
@@ -164,6 +181,19 @@
                 <div v-else-if="!cs.hasMore" class="no-more">没有更多了</div>
             </template>
         </div>
+
+        <!-- 文件消息的右键菜单（对齐 wf-enterprise-chat 0af2ac7d） -->
+        <vue-context ref="fileMenu" v-slot="{data: item}" :close-on-scroll="true">
+            <li v-if="item && fileUrlOf(item)">
+                <a @click.prevent="downloadItemFile(item)">下载</a>
+            </li>
+            <li v-if="item">
+                <a @click.prevent="forwardItem(item)">{{ $t('common.forward') }}</a>
+            </li>
+            <li v-if="item">
+                <a @click.prevent="locate(item)">定位到聊天位置</a>
+            </li>
+        </vue-context>
 
         <!-- 点击空白关闭下拉 -->
         <div v-if="showMenu" class="menu-mask" @click="showMenu = null"></div>
@@ -179,6 +209,12 @@ import ConversationType from "../../../wfc/model/conversationType";
 import searchServerApi from "../../../api/searchServerApi";
 import {renderSearchDigest} from "../../util/searchKeywordHighlight";
 import {pushInAppSubWindow, backInAppSubWindowOrRouter, getSubWindowQuery, isInAppSubWindow} from "../../util/subWindowNavigator";
+import {imageThumbnailSrc} from "../../util/imageThumbUtil";
+import {messageFromOutputMessageData} from "../../util/outputMessageData";
+import StickerView from "../conversation/sticker/StickerView.vue";
+import FileMessageContent from "../../../wfc/messages/fileMessageContent";
+import ForwardType from "../conversation/message/forward/ForwardType";
+import {downloadFile} from "../../../platformHelper";
 
 // 常见消息类型（多选；取值映射本项目 MessageContentType.js，服务端透传 int）
 const TYPE_OPTIONS = [
@@ -206,6 +242,10 @@ const MEMBER_RENDER_LIMIT = 50;
 
 export default {
     name: "ConversationMessageSearchPage",
+
+    components: {
+        StickerView,
+    },
 
     props: {
         // Web 端子窗口通过 sub-window-query 传入路由参数（Electron 端走 $route.query）
@@ -371,6 +411,10 @@ export default {
         }
         // 搜索是一次性的：每次进入都从干净状态开始，不恢复上次的关键词与结果
         store.resetConversationSearch();
+        // 从通用搜索「命中多条聊天记录」进入时带入关键词，自动搜一次
+        if (query.keyword) {
+            this.query = query.keyword;
+        }
         this.$nextTick(() => {
             if (this.$refs.input) this.$refs.input.focus();
         });
@@ -546,6 +590,45 @@ export default {
             }
         },
 
+        /** 文件消息直接下载（同点会话里的文件消息），其余定位到聊天位置 */
+        onItemClick(item) {
+            const message = this.fileMessageOf(item);
+            if (message) {
+                downloadFile(message);
+                return;
+            }
+            this.locate(item);
+        },
+        onItemContextMenu(event, item) {
+            if (this.fileMessageOf(item)) {
+                this.$refs.fileMenu.open(event, item);
+            }
+        },
+        /** 搜索结果里的文件消息（OutputMessageData 转成的本地 Message），不是文件返回 null */
+        fileMessageOf(item) {
+            if (this.contentTypeOf(item) !== MessageContentType.File) {
+                return null;
+            }
+            try {
+                const message = messageFromOutputMessageData(item);
+                return message && message.messageContent instanceof FileMessageContent ? message : null;
+            } catch (e) {
+                return null;
+            }
+        },
+        fileUrlOf(item) {
+            const message = this.fileMessageOf(item);
+            return message ? message.messageContent.remotePath : '';
+        },
+        downloadItemFile(item) {
+            downloadFile(this.fileMessageOf(item));
+        },
+        forwardItem(item) {
+            this.$forwardMessage({
+                forwardType: ForwardType.NORMAL,
+                messages: [this.fileMessageOf(item)],
+            });
+        },
         locate(item) {
             // messageId 为字符串（64 位 ID 防精度丢失），原样传递。
             // 用 pushInAppSubWindow 压栈打开（返回时回到搜索界面，而非直接关闭）
@@ -670,6 +753,61 @@ export default {
 
         renderDigest(digest) {
             return renderSearchDigest(digest);
+        },
+
+        /**
+         * 图片/视频/位置/表情的搜索结果预览。
+         * 服务端返回的是 OutputMessageData，转成本地 Message 后取缩略图，
+         * 不再只显示「[图片]/[视频]/[表情]」摘要（对齐 wf-enterprise-chat 66aaa4b1）。
+         * @returns {{kind:string, src:string}|null}
+         */
+        mediaOf(item) {
+            if (!item || !item.payload) {
+                return null;
+            }
+            if (!this._mediaCache) {
+                this._mediaCache = new Map();
+            }
+            const key = String(item.messageId);
+            if (this._mediaCache.has(key)) {
+                return this._mediaCache.get(key);
+            }
+            let result = null;
+            try {
+                const msg = messageFromOutputMessageData(item);
+                if (msg && msg.messageContent) {
+                    const c = msg.messageContent;
+                    switch (c.type) {
+                        case MessageContentType.Image:
+                            result = {kind: 'image', src: imageThumbnailSrc(msg) || c.remotePath || ''};
+                            break;
+                        case MessageContentType.Video: {
+                            let src = c.thumbnail ? 'data:image/jpeg;base64,' + c.thumbnail : '';
+                            if (!src && c.remotePath && store.state.misc.imageThumbPara === '.thumb') {
+                                src = c.remotePath + '.thumb';
+                            }
+                            result = {kind: 'video', src};
+                            break;
+                        }
+                        case MessageContentType.Location:
+                            result = {kind: 'location', src: c.thumbnail ? 'data:image/jpeg;base64,' + c.thumbnail : '', title: c.title || ''};
+                            break;
+                        case MessageContentType.Sticker:
+                            result = {kind: 'sticker', src: c.remotePath || ''};
+                            break;
+                        default:
+                            result = null;
+                    }
+                }
+            } catch (e) {
+                result = null;
+            }
+            this._mediaCache.set(key, result);
+            return result;
+        },
+
+        onMediaError(e) {
+            e.target.style.display = 'none';
         },
 
         /** 消息类型来自 payload.type（OutputMessageData 格式） */
@@ -1215,6 +1353,50 @@ export default {
     color: var(--accent-color);
     font-weight: 600;
     padding: 0;
+}
+
+.item-location {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    margin: 4px 0;
+    min-width: 0;
+}
+
+.item-location img {
+    width: 72px;
+    height: 44px;
+    object-fit: cover;
+    border-radius: var(--radius-sm);
+    flex-shrink: 0;
+}
+
+.item-media {
+    position: relative;
+    width: 64px;
+    height: 64px;
+    margin: 4px 0;
+    border-radius: var(--radius-sm);
+    overflow: hidden;
+    background-color: var(--background-secondary);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+}
+
+.item-media img {
+    width: 64px;
+    height: 64px;
+    object-fit: cover;
+    display: block;
+}
+
+.item-media .media-play {
+    position: absolute;
+    color: #fff;
+    font-size: 22px;
+    text-shadow: 0 0 4px rgba(0, 0, 0, 0.5);
+    pointer-events: none;
 }
 
 .item-footer {

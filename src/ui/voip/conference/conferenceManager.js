@@ -493,7 +493,7 @@ class ConferenceManager {
         let historyList = JSON.parse(tmp);
         historyList = historyList && Array.isArray(historyList) ? historyList : [];
         if(destroyed){
-            conferenceInfo.endTime = Math.ceil(conferenceInfo.startTime + durationMS / 1000);
+        	conferenceInfo.endTime = Math.ceil(conferenceInfo.startTime + durationMS / 1000);
         }
         let index = historyList.findIndex(info => info.conferenceId === conferenceInfo.conferenceId)
         if (index >= 0) {

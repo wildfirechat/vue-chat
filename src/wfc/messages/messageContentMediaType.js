@@ -20,4 +20,5 @@ export default class MessageContentMediaType {
      * 网盘
      */
     static PAN = 12;
+
 }

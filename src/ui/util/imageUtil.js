@@ -293,6 +293,7 @@ function getImageSizeByOrgSizeToWeChat(orgWidth, orgHeight) {
         height: Math.min(height, maxHeight),
     };
 }
+
 // return {data uri, width, height}
 function imageThumbnail(file) {
     return new Promise((resolve, reject) => {
@@ -526,4 +527,4 @@ function videoSize(url) {
     });
 }
 
-export {mergeImages, genGroupPortrait, videoThumbnail, videoDuration, imageThumbnail, fileFromDataUri, scaleDown, imageSize, videoSize};
+export {mergeImages, genGroupPortrait, videoThumbnail, videoDuration, imageThumbnail, fileFromDataUri, dataURItoBlob, scaleDown, imageSize, videoSize};

@@ -323,6 +323,7 @@ export default {
                 this.currentParticipant = {};
                 return;
             }
+     
             let menus = this.buildParticipantContextMenu(participant)
             if(menus.length > 0) {
                 this.$refs.menu.open(event, participant);

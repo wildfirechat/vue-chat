@@ -17,6 +17,7 @@ export default {
     name: "ipcMain",
 
     mounted() {
+
         localStorageEmitter.on(LocalStorageIpcEventType.startConversation, (ev, args) => {
             let conversation = Object.assign(new Conversation(), args.conversation);
             store.setCurrentConversation(conversation);

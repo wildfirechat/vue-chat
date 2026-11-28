@@ -115,7 +115,7 @@
                             arrow>
                             <template #content>
                                 <div v-for="(device, index) in audioInputDevices" :key="index" class="audio-input-device-item" @click="switchAudioInput(device)">
-                                    {{ device.label + (device.deviceId === currentAudioInputDeviceId ? ' (当前)' : '') }}
+                                    {{ device.label  + (device.deviceId === currentAudioInputDeviceId ? ' (当前)' : '')}}
                                 </div>
                             </template>
                         </tippy>
@@ -143,6 +143,7 @@
 </template>
 
 <script>
+import {isVoipRingEnabled} from "./voipRing";
 import avenginekit from "../../wfc/av/internal/engine.min";
 import CallSessionCallback from "../../wfc/av/engine/callSessionCallback";
 import CallState from "../../wfc/av/engine/callState";
@@ -178,6 +179,17 @@ export default {
         }
     },
     methods: {
+        /** 播放铃声；浏览器自动播放被拒绝时忽略 */
+        playRing(audio) {
+            if (!audio) {
+                return;
+            }
+            let p = audio.play();
+            if (p && p.catch) {
+                p.catch(() => {
+                });
+            }
+        },
         autoPlay() {
             if (isElectron()) {
                 return;
@@ -243,15 +255,19 @@ export default {
                 // 响铃示例代码
                 if (state === CallState.STATUS_OUTGOING) {
                     console.log('start outgoing ring')
-                    this.ringAudio = new Audio(require("@/assets/audios/incoming_call_ring.mp3"))
+                    this.ringAudio = new Audio(require("@/assets/audios/outgoing_call_ring.mp3"))
                     this.ringAudio.loop = true;
-                    this.ringAudio.play();
+                    this.playRing(this.ringAudio);
                 } else if (state === CallState.STATUS_INCOMING) {
-                    // 由于浏览器的限制，web 端，可能不能自动播放！！!
-                    // 另外，微信收到音视频通话邀请时，也没有声音
-                    // this.ringAudio = new Audio(require("@/assets/audios/incoming_call_ring.mp3"))
-                    // this.ringAudio.loop = true;
-                    // this.ringAudio.play();
+                    // 来电响铃（对齐 wf-enterprise-chat d6e3f7d2）。
+                    // 浏览器可能因自动播放限制拒绝，忽略即可；PC（Electron）正常出声
+                    console.log('start incoming ring')
+                    // 关了「接收语音或视频来电通知」就不响（回铃音不受影响）
+                    if (isVoipRingEnabled()) {
+                        this.ringAudio = new Audio(require("@/assets/audios/incoming_call_ring.mp3"))
+                        this.ringAudio.loop = true;
+                        this.playRing(this.ringAudio);
+                    }
                 } else {
                     if (this.ringAudio) {
                         this.ringAudio.pause();
@@ -303,6 +319,7 @@ export default {
                 //     session.setInputStream(stream)
                 // }).catch(err => {
                 // })
+
             };
 
             sessionCallback.didChangeMode = (audioOnly) => {
@@ -354,6 +371,7 @@ export default {
             sessionCallback.didReportAudioVolume = (userId, volume) => {
                 // console.log('didReportAudioVolume', userId, volume)
             }
+
 
             avenginekit.sessionCallback = sessionCallback;
         },
@@ -482,18 +500,18 @@ export default {
             avenginekit.setup();
         }
         this.setupSessionCallback();
+
         let devices = await navigator.mediaDevices.enumerateDevices()
         let audioInputDevices = devices.filter(device => device.kind === 'audioinput');
         if (audioInputDevices.length > 0) {
             let defaultAudioDevice = audioInputDevices.filter(d => d.deviceId === 'default')[0];
-            if (!defaultAudioDevice) {
+            if(!defaultAudioDevice){
                 defaultAudioDevice = audioInputDevices[0]
             }
             let defaultAudioDeviceGroupId = defaultAudioDevice.groupId;
             this.audioInputDevices = audioInputDevices;
             this.currentAudioInputDeviceId = this.audioInputDevices.filter(d => d.groupId === defaultAudioDeviceGroupId)[0].deviceId;
         }
-
         wfc.eventEmitter.on(EventType.UserInfosUpdate, this.onUserInfosUpdate);
     },
     beforeUnmount() {

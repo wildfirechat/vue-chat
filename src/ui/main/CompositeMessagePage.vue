@@ -48,6 +48,8 @@
                                                        v-else-if="message.messageContent.type === 7"/>
                             <CompositeMessageContentView :message="message"
                                                          v-else-if="message.messageContent.type === 11"/>
+                            <LocationMessageContentView :message="message"
+                                                        v-else-if="message.messageContent.type === 4"/>
                             <!--                            <CallStartMessageContentView :message="message"-->
                             <!--                                                         v-else-if="message.messageContent.type === 400"/>-->
                             <!--                            <ConferenceInviteMessageContentView :message="message"-->
@@ -77,12 +79,18 @@ import FileMessageContentView from "./conversation/message/content/FileMessageCo
 import StickerMessageContentView from "./conversation/message/content/StickerMessageContentView";
 import UnknowntMessageContentView from "./conversation/message/content/UnknownMessageContentView";
 import Message from "../../wfc/messages/message";
-import {stringValue} from "../../wfc/util/longUtil";
+import MessagePayload from "../../wfc/messages/messagePayload";
+import Long from "long";
+import {eq, stringValue} from "../../wfc/util/longUtil";
 import wfc from "../../wfc/client/wfc";
 import FavItem from "../../wfc/model/favItem";
 import Conversation from "../../wfc/model/conversation";
 import axios from "axios";
 import {isElectron} from "../../platform";
+import LocationMessageContentView from "./conversation/message/content/LocationMessageContentView";
+import MessageContentType from "../../wfc/messages/messageContentType";
+import {previewMMList} from "../../platformHelper";
+import {imageThumbnailSrc} from "../util/imageThumbUtil";
 
 export default {
     name: "CompositeMessagePage",
@@ -118,6 +126,13 @@ export default {
         },
     },
 
+    provide() {
+        // 本页里的聊天记录都是嵌套的，CompositeMessageContentView 据此把消息本身带给新窗口
+        return {
+            isInCompositePage: true,
+        };
+    },
+
     mounted() {
         if (this.message) {
             this.compositeMessage = this.message;
@@ -127,31 +142,56 @@ export default {
             store._patchMessage(this.compositeMessage, 0);
             this.loadMediaCompositeMessage(this.compositeMessage);
             return;
-        } else if(this.favItem) {
+        }
+        if (this.favItem) {
             this.compositeMessage = this.favItem.toMessage();
-        } else {
-            let hash = window.location.hash;
-            if (hash.indexOf('messageUid=') >= 0) {
-                let messageUid = hash.substring(hash.indexOf('=') + 1);
-                this.compositeMessage = store.getMessageByUid(messageUid);
-                if (!this.compositeMessage) {
-                    wfc.loadRemoteMessage(messageUid, msg => {
-                        this.compositeMessage = msg
+            if (this.compositeMessage) {
+                store._patchMessage(this.compositeMessage, 0);
+                if (isElectron()) {
+                    document.title = this.compositeMessage.messageContent.title;
+                }
+                this.loadMediaCompositeMessage(this.compositeMessage);
+            }
+            return;
+        }
+        this.loadCompositeFromLocation();
+    },
 
-                        if (this.compositeMessage) {
-                            store._patchMessage(this.compositeMessage, 0);
-                            if (isElectron()) {
-                                document.title = this.compositeMessage.messageContent.title;
-                            }
-                            this.loadMediaCompositeMessage(this.compositeMessage);
+    methods: {
+        /** 从当前地址栏 hash 解析并加载聊天记录（独立窗口用） */
+        loadCompositeFromLocation() {
+            let hash = window.location.hash;
+            if (hash.indexOf('?msg=') >= 0) {
+                // 嵌套的聊天记录：消息本身由打开它的窗口带过来（见 CompositeMessageContentView.nestedCompositeParam）
+                let data = JSON.parse(wfc.b64_to_utf8(wfc.unescape(hash.substring(hash.indexOf('?msg=') + 5))));
+                let msg = new Message();
+                msg.conversation = new Conversation(data.type, data.target, data.line);
+                msg.from = data.from;
+                msg.direction = data.direction;
+                msg.messageUid = Long.fromValue(data.uid);
+                msg.timestamp = Long.fromValue(data.serverTime);
+                msg.messageContent = Message.messageContentFromMessagePayload(Object.assign(new MessagePayload(), data.payload), msg.from);
+                this.compositeMessage = msg;
+            } else if (hash.indexOf('messageUid=') >= 0) {
+                let messageUid = hash.substring(hash.indexOf('=') + 1);
+                let msg = store.getMessageByUid(messageUid);
+                if (!msg) {
+                    wfc.loadRemoteMessage(messageUid, m => {
+                        if (!m) {
+                            return;
                         }
+                        store._patchMessage(m, 0);
+                        if (isElectron()) {
+                            document.title = m.messageContent.title;
+                        }
+                        this.compositeMessage = m;
+                        this.loadMediaCompositeMessage(m);
                     }, err => {
                         console.error('load remote message error', err);
-                    })
-                }
-                if (!this.compositeMessage) {
+                    });
                     return;
                 }
+                this.compositeMessage = msg;
             } else {
                 let faveItemData = hash.substring(hash.indexOf('=') + 1);
                 let favItemRaw = JSON.parse((wfc.b64_to_utf8(wfc.unescape(faveItemData))));
@@ -160,17 +200,14 @@ export default {
                 favItem.favType = favItem.type;
                 this.compositeMessage = favItem.toMessage();
             }
-        }
-        if (this.compositeMessage) {
-            store._patchMessage(this.compositeMessage, 0);
-            if (isElectron()) {
-                document.title = this.compositeMessage.messageContent.title;
+            if (this.compositeMessage) {
+                store._patchMessage(this.compositeMessage, 0);
+                if (isElectron()) {
+                    document.title = this.compositeMessage.messageContent.title;
+                }
+                this.loadMediaCompositeMessage(this.compositeMessage);
             }
-            this.loadMediaCompositeMessage(this.compositeMessage);
-        }
-    },
-
-    methods: {
+        },
         hideCompositeMessagePage() {
             this.$modal.hide('show-composite-message-modal' + '-' + ( this.favItem ? this.favItem.id : stringValue(this.message.messageUid)))
         },
@@ -194,7 +231,25 @@ export default {
 
         },
         previewCompositeMessage(focusMessageUid) {
-            store.previewCompositeMessage(this.compositeMessage, focusMessageUid)
+            if (!isElectron()) {
+                store.previewCompositeMessage(this.compositeMessage, focusMessageUid)
+                return;
+            }
+            // PC 和会话里的图片/视频一样用单独的媒体预览窗口打开，可左右切换本聊天记录里的其他图片/视频
+            let mediaMsgs = this.compositeMessage.messageContent.messages.filter(m => [MessageContentType.Image, MessageContentType.Video].indexOf(m.messageContent.type) > -1);
+            let mediaItems = mediaMsgs.map(m => {
+                let content = m.messageContent;
+                let thumbUrl = content.type === MessageContentType.Image ? imageThumbnailSrc(m) : (content.thumbnail ? 'data:image/jpeg;base64,' + content.thumbnail : '');
+                return {
+                    url: content.remotePath,
+                    thumbUrl: thumbUrl,
+                    type: content.type,
+                    title: content.name || '',
+                    messageUid: stringValue(m.messageUid),
+                };
+            });
+            let index = mediaMsgs.findIndex(m => eq(m.messageUid, focusMessageUid));
+            previewMMList(mediaItems, Math.max(index, 0));
         }
     },
 
@@ -210,6 +265,7 @@ export default {
         VideoMessageContentView,
         FileMessageContentView,
         StickerMessageContentView,
+        LocationMessageContentView,
     }
 }
 </script>

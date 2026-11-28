@@ -13,7 +13,7 @@
                             <div class="search-result-item contact" @click.stop="chatToContact(user)">
                                 <img :src="user.portrait">
                                 <span class="single-line">{{ user.displayName }}</span>
-                                <button @click.stop="addFriend(user)">{{ $t('common.add') }}</button>
+                                <button v-if="canAddFriend(user)" @click.stop="addFriend(user)">{{ $t('common.add') }}</button>
                             </div>
                         </li>
                     </ul>
@@ -104,6 +104,25 @@
                         {{ $t('search.view_all') + employeeSearchResult.length }}
                     </div>
                 </li>
+                <li class="category-item" v-if="messageHitResults.length > 0">
+                    <label>聊天记录</label>
+                    <ul>
+                        <li v-for="(r, index) in toShowMessageHitList" :key="'hit-' + index">
+                            <div class="search-result-item hit" @click.stop="onMessageHitClick(r)">
+                                <img :src="conversationPortrait(r)">
+                                <div class="hit-main">
+                                    <span class="single-line hit-name">{{ conversationDisplayName(r) }}</span>
+                                    <span class="single-line hit-sub">{{ messageHitSubtitle(r) }}</span>
+                                </div>
+                            </div>
+                        </li>
+                    </ul>
+                    <div v-if="!shouldShowAllMessageHit && messageHitResults.length > 5"
+                         class="show-all"
+                         @click.stop="showAllMessageHit">
+                        {{ $t('search.view_all') + messageHitResults.length }}
+                    </div>
+                </li>
                 <li class="category-item" v-if="query && query.length && sharedMiscState.isElectron">
                     <label>{{ $t('search.message_history') }}</label>
                     <div class="search-result-item message" @click.stop="showMessageHistoryPage">
@@ -131,6 +150,7 @@ import { ipcRenderer } from '../../../platform';
 import wfc from '../../../wfc/client/wfc';
 import organizationServerApi from '../../../api/organizationServerApi';
 import Config from '../../../config';
+import { openInAppSubWindow } from '../../util/subWindowNavigator';
 
 const FLOATING_PANEL_MIN_WIDTH = 320;
 const FLOATING_PANEL_MIN_HEIGHT = 180;
@@ -154,7 +174,9 @@ export default {
             shouldShowAllGroup: false,
             shouldShowAllConversation: false,
             shouldShowAllOrgEmployee: false,
+            shouldShowAllMessageHit: false,
             employeeSearchResult: [],
+            messageHitResults: [],
             rootOrgIds: [],
             floatingStyle: {
                 left: '0px',
@@ -177,6 +199,7 @@ export default {
     },
 
     beforeUnmount() {
+        clearTimeout(this._searchTimer)
         this.unbindFloatingEvents()
         store.setSearchQuery('')
     },
@@ -199,7 +222,10 @@ export default {
         // or
         query() {
             console.log('searchView query changed:', this.query)
-            this.search(this.query)
+            clearTimeout(this._searchTimer)
+            this._searchTimer = setTimeout(() => {
+                this.search(this.query)
+            }, 1000)
             this.$nextTick(() => {
                 this.updateFloatingPosition()
             })
@@ -327,7 +353,18 @@ export default {
         isFriend(userId) {
             return wfc.isMyFriend(userId);
         },
+        // 是否显示「添加」：只要还不是好友就显示，机器人（type != 0）也一样；
+        // 自己和文件传输助手没有加好友的意义，排除掉
+        canAddFriend(user) {
+            return !!user
+                && user.uid !== Config.FILE_HELPER_ID
+                && user.uid !== wfc.getUserId()
+                && !this.isFriend(user.uid);
+        },
         addFriend(user) {
+            if (!this.canAddFriend(user)) {
+                return;
+            }
             this.$modal.show(
                 FriendRequestView,
                 {
@@ -412,7 +449,100 @@ export default {
         search(query) {
             store.setSearchQuery(query);
             this.shouldShowAllOrgEmployee = false;
+            this.shouldShowAllMessageHit = false;
             this.searchEmployee(query);
+            this.searchMessageHits(query);
+        },
+
+        /**
+         * 通用搜索里的「聊天记录」结果：每个会话命中的消息条数。
+         * 命中多条时点击进入该会话的「查找聊天记录」并带入关键词
+         * （对齐 wf-enterprise-chat 98344f6c）。
+         */
+        searchMessageHits(query) {
+            if (!query || !query.length) {
+                this.messageHitResults = [];
+                return;
+            }
+            try {
+                this.messageHitResults = store.searchConversation(query) || [];
+            } catch (e) {
+                console.error('search message hits error', e);
+                this.messageHitResults = [];
+            }
+        },
+
+        showAllMessageHit() {
+            this.shouldShowAllMessageHit = true;
+        },
+
+        messageHitSubtitle(r) {
+            if (r && r.matchMessage && r.matchMessage.messageContent && r.matchMessage.messageContent.digest) {
+                return r.matchMessage.messageContent.digest(r.matchMessage);
+            }
+            return `${(r && r.matchCount) || 0}条相关聊天记录`;
+        },
+
+        onMessageHitClick(r) {
+            if (!r || !r.conversation) {
+                return;
+            }
+            // 只命中一条：直接打开会话；命中多条：进该会话的「查找聊天记录」并带入关键词
+            if ((r.matchCount || 0) > 1) {
+                this.openConversationSearch(r.conversation);
+                return;
+            }
+            this.chatToConversation(r.conversation);
+        },
+
+        openConversationSearch(conversation) {
+            const keyword = (this.query || '').trim();
+            if (this.sharedMiscState.isElectron) {
+                let hash = window.location.hash;
+                let url = window.location.origin;
+                if (hash) {
+                    url = window.location.href.replace(hash, '#/conversation-message-history');
+                } else {
+                    url += '/conversation-message-history';
+                }
+                ipcRenderer.send(IpcEventType.showConversationMessageHistoryPage, {
+                    url,
+                    type: conversation.type,
+                    target: conversation.target,
+                    line: conversation.line,
+                    keyword,
+                });
+            } else {
+                openInAppSubWindow(this, '/conversation-search', {
+                    type: conversation.type,
+                    target: conversation.target,
+                    line: conversation.line,
+                    keyword,
+                });
+            }
+            store.hideSearchView();
+        },
+
+        /**
+         * 按需加载根组织：组织结构服务的登录是登录成功后异步发起的，搜索可能比它先到，
+         * 挂载时那次请求可能因为没 token 而失败，导致「组织结构」分类一直是空的。
+         * 这里每次搜索时兜底加载一次，只在成功时缓存。
+         */
+        async loadRootOrgIds() {
+            if (this.rootOrgIds.length) {
+                return this.rootOrgIds;
+            }
+            if (!organizationServerApi.isServiceAvailable) {
+                return this.rootOrgIds;
+            }
+            try {
+                const orgs = await organizationServerApi.getRootOrganization();
+                // 可能配置了多个根组织：全局搜索要跨所有根组织找人
+                this.rootOrgIds = (orgs || []).map(o => o.id).filter(id => id !== undefined && id !== null);
+            } catch (e) {
+                console.error('load root organizations failed', e);
+            }
+            return this.rootOrgIds;
         },
 
         /**
@@ -459,6 +589,8 @@ export default {
                 this.employeeSearchResult = [];
                 return;
             }
+            // 遍历所有根组织并合并去重：只搜第一个根组织会在多根部署时漏人
+            // （对齐 wf-enterprise-chat 8f658df9）
             const results = await Promise.all(rootOrgIds.map(async orgId => {
                 try {
                     return await organizationServerApi.searchEmployee(orgId, keyword);
@@ -527,6 +659,9 @@ export default {
         },
         toShowOrgEmployeeList() {
             return !this.shouldShowAllOrgEmployee && this.employeeSearchResult.length > 4 ? this.employeeSearchResult.slice(0, 4) : this.employeeSearchResult;
+        },
+        toShowMessageHitList() {
+            return !this.shouldShowAllMessageHit && this.messageHitResults.length > 5 ? this.messageHitResults.slice(0, 4) : this.messageHitResults;
         },
         isSearchResultEmpty() {
             return this.sharedSearchState.userSearchResult.length === 0
@@ -633,6 +768,36 @@ export default {
     display: flex;
     align-items: center;
     font-size: var(--font-size-sm);
+}
+
+.search-result-item.hit {
+    width: 100%;
+    display: flex;
+    align-items: center;
+}
+
+.search-result-item.hit img {
+    width: 34px;
+    height: 34px;
+    border-radius: var(--default-portrait-border-radius);
+    flex-shrink: 0;
+}
+
+.search-result-item.hit .hit-main {
+    flex: 1;
+    min-width: 0;
+    display: flex;
+    flex-direction: column;
+    padding-left: 8px;
+}
+
+.search-result-item.hit .hit-name {
+    font-size: var(--font-size-base);
+}
+
+.search-result-item.hit .hit-sub {
+    font-size: var(--font-size-xs);
+    color: var(--text-hint);
 }
 
 .show-all {
