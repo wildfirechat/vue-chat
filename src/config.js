@@ -65,19 +65,19 @@ export default class Config {
 
     // APP SERVER的地址，启用https时，APP SERVER也需要支持https
     // 默认的app server使用端口是8888
-    static APP_SERVER = 'https://aiwork-im.lgdg.cc/app';
+    static APP_SERVER = 'https://im-bete-poc.lgdg.cc/app';
 
     // APP SERVER 备选地址，双网环境下使用
     static APP_BACKUP_SERVER = null;
 
     // 接龙服务地址
-    static COLLECTION_SERVER = 'https://aiwork-im.lgdg.cc/collection';   // 接龙服务（经 /collection 路径）
+    static COLLECTION_SERVER = 'https://im-bete-poc.lgdg.cc/collection';   // 接龙服务（经 /collection 路径）
 
     // 接龙服务备选地址，双网环境下使用
     static COLLECTION_BACKUP_SERVER = null;
 
     // 投票服务地址
-    static POLL_SERVER = 'https://aiwork-im.lgdg.cc/poll';         // 投票服务（经 /poll 路径）
+    static POLL_SERVER = 'https://im-bete-poc.lgdg.cc/poll';         // 投票服务（经 /poll 路径）
 
     // 投票服务备选地址，双网环境下使用
     static POLL_BACKUP_SERVER = null;
@@ -120,7 +120,7 @@ export default class Config {
     ];
 
     // 语音转文字服务地址，如果没有部署语音转文字服务，或者不需要语音转文字的话，可置为 null
-    static ASR_SERVER = 'https://aiwork-im.lgdg.cc/asr/api/recognize';   // 语音转文字（离线识别）
+    static ASR_SERVER = 'https://im-bete-poc.lgdg.cc/asr/api/recognize';   // 语音转文字（离线识别）
 
     // 语音转文字服务备选地址，双网环境下使用
     static ASR_BACKUP_SERVER = null;
@@ -128,7 +128,7 @@ export default class Config {
     // 实时语音输入服务地址，配置之后，发送语音按钮后面会显示语音输入按钮，点击后边说边把识别结果写入输入框。不需要的话，可置为 null
     // 请配置为 asr-api 的实时语音识别地址，例如 wss://example.com/asr/api/stream，连接时会在 HTTP header authCode 中带上从 IM 服务获取的认证码
     // 内网测试时也可以直连 wf-voice 的 WebSocket 地址（默认端口 12436），例如 ws://192.168.1.100:12436。wf-voice 本身没有鉴权，也不支持 wss，请勿直接暴露到公网
-    static ASR_STREAM_SERVER = 'wss://app.wildfirechat.net/asr/api/stream';
+    static ASR_STREAM_SERVER = 'wss://im-bete-poc.lgdg.cc/asr/api/stream';
 
     // 实时语音输入服务备选地址，双网环境下使用
     static ASR_STREAM_BACKUP_SERVER = null;
@@ -139,7 +139,7 @@ export default class Config {
 
     // 组织结构服务地址，如果没有部署组织结构服务，或者不需要组织结构的话，可置为 null
     // 组织结构项目：https://github.com/wildfirechat/organization-platform 或 https://gitee.com/wfchat/organization-platform
-    static ORGANIZATION_SERVER = 'https://aiwork-im.lgdg.cc/org';
+    static ORGANIZATION_SERVER = 'https://im-bete-poc.lgdg.cc/org';
 
     // 组织结构服务备选地址，双网环境下使用
     static ORGANIZATION_BACKUP_SERVER = null;
@@ -161,8 +161,7 @@ export default class Config {
     // 如果所有客户端都是在局域网内使用，可以不配置turn服务，置为null
     // ICE_SERVERS 是数组数据，可以同时配置多个主备 turn 地址，不需要按双网动态选择
     static ICE_SERVERS = [
-        ['turn:aiwork-im.lgdg.cc:3478', 'wfchat', 'WFpocTurn8Pass'],
-        ['turn:aiwork-im.lgdg.cc:3479', 'wfchat', 'WFpocTurn8Pass']
+        ['turn:im-bete-poc.lgdg.cc:3478', 'turnuser', 'WfPoc#2026Turn'],
     ];
 
     static LANGUAGE = 'zh_CN';
@@ -264,7 +263,7 @@ export default class Config {
     // 如果不支持工作台，将其置空即可
     // 私有部署：工作台指向自建开放平台（原为野火官方 open.wildfirechat.cn，会导致
     // 工作台加载官方页面、且无法用我们的 AuthCode 登录）
-    static OPEN_PLATFORM_WORK_SPACE_URL = 'https://aiwork-im.lgdg.cc/open/work.html';
+    static OPEN_PLATFORM_WORK_SPACE_URL = 'https://im-bete-poc.lgdg.cc/open/work.html';
 
     // 工作台备选地址，双网环境下使用
     static OPEN_PLATFORM_WORK_SPACE_BACKUP_URL = null;
