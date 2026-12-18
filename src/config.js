@@ -162,6 +162,7 @@ export default class Config {
     // ICE_SERVERS 是数组数据，可以同时配置多个主备 turn 地址，不需要按双网动态选择
     static ICE_SERVERS = [
         ['turn:im-bete-poc.lgdg.cc:3478', 'turnuser', 'WfPoc#2026Turn'],
+        ['turn:im-bete-poc.lgdg.cc:3479', 'turnuser', 'WfPoc#2026Turn'],   // 第二台 TURN（LB 入口 3479 → .134）
     ];
 
     static LANGUAGE = 'zh_CN';
